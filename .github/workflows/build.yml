@@ -73,7 +73,7 @@ jobs:
           with open("release/gd32_app.bin", "rb") as f:
               app = f.read()
           assert len(boot) <= 8192, f"Bootloader too large: {len(boot)}"
-          full = boot + b"ÿ" * (8192 - len(boot)) + app
+          full = boot + bytes([0xFF]) * (8192 - len(boot)) + app
           with open("release/gd32_full_flash.bin", "wb") as f:
               f.write(full)
           print(f"Created release/gd32_full_flash.bin ({len(full)} bytes)")
