@@ -1,0 +1,158 @@
+#include "safety.h"
+#include "dryer_config.h"
+
+void hw_set_ptc(uint8_t mask) {
+    if (mask & 0x01u) gpio_bit_set(GPIOA, PIN_PTC1_MASK);
+    else              gpio_bit_reset(GPIOA, PIN_PTC1_MASK);
+
+    if (mask & 0x02u) gpio_bit_set(GPIOA, PIN_PTC2_MASK);
+    else              gpio_bit_reset(GPIOA, PIN_PTC2_MASK);
+}
+
+void hw_set_fans(uint8_t mask) {
+    if (mask & 0x01u) gpio_bit_set(GPIOB, PIN_FAN1_MASK);
+    else              gpio_bit_reset(GPIOB, PIN_FAN1_MASK);
+
+    if (mask & 0x02u) gpio_bit_set(GPIOB, PIN_FAN2_MASK);
+    else              gpio_bit_reset(GPIOB, PIN_FAN2_MASK);
+}
+
+static void zone_apply_outputs(const dryer_state_t *st) {
+    uint8_t ptc_mask = (st->z[0].ptc_on ? 0x01u : 0u) | (st->z[1].ptc_on ? 0x02u : 0u);
+    uint8_t fan_mask = (st->z[0].fan_on ? 0x01u : 0u) | (st->z[1].fan_on ? 0x02u : 0u);
+    hw_set_ptc(ptc_mask);
+    hw_set_fans(fan_mask);
+}
+
+void safety_init(dryer_state_t *st, uint32_t now_ms) {
+    for (uint8_t ch = 0; ch < 2u; ch++) {
+        st->z[ch].target_c = 0.0f;
+        st->z[ch].temp_c = 0.0f;
+        st->z[ch].rh_pct = 0.0f;
+        st->z[ch].ntc_decic = NTC_FAULT_RAW;
+        st->z[ch].ntc_fault = false;
+        st->z[ch].ntc_overtemp = false;
+        st->z[ch].sensor_ok = false;
+        st->z[ch].ttl_remaining_s = 0u;
+        st->z[ch].ptc_on = false;
+        st->z[ch].fan_on = false;
+        st->z[ch].fault = FAULT_NONE;
+    }
+    st->boot_ms = now_ms;
+    st->last_ping_ms = now_ms;
+    st->ntc_armed = false;
+    st->link_ok = false;
+    hw_set_ptc(0);
+    hw_set_fans(0);
+}
+
+void safety_on_ping(dryer_state_t *st, uint32_t now_ms) {
+    st->last_ping_ms = now_ms;
+    st->link_ok = true;
+    for (uint8_t ch = 0; ch < 2u; ch++) {
+        if (st->z[ch].fault == FAULT_WATCHDOG) {
+            st->z[ch].fault = FAULT_NONE;
+        }
+    }
+}
+
+void safety_set_zone(dryer_state_t *st, uint8_t ch, float target_c, uint32_t ttl_s, bool fan_on, uint32_t now_ms) {
+    if (ch >= 2u) return;
+
+    zone_state_t *z = &st->z[ch];
+    if (z->fault == FAULT_OVERTEMP) {
+        return; /* po přehřátí vyžaduje nejprve STOP */
+    }
+
+    if (target_c < 0.0f) target_c = 0.0f;
+    if (target_c > SOFT_TEMP_MAX_C) target_c = SOFT_TEMP_MAX_C;
+
+    z->target_c = target_c;
+    z->ttl_remaining_s = (ttl_s > 0u) ? ttl_s : DEFAULT_TTL_S;
+    z->fan_on = fan_on;
+    if (z->fault == FAULT_TTL_EXPIRED || z->fault == FAULT_WATCHDOG) {
+        z->fault = FAULT_NONE;
+    }
+
+    st->last_ping_ms = now_ms;
+    st->link_ok = true;
+}
+
+void safety_stop_zone(dryer_state_t *st, uint8_t ch, fault_code_t reason) {
+    if (ch >= 2u) return;
+    zone_state_t *z = &st->z[ch];
+    z->target_c = 0.0f;
+    z->ttl_remaining_s = 0u;
+    z->ptc_on = false;
+    z->fan_on = false;
+    z->fault = reason;
+    zone_apply_outputs(st);
+}
+
+void safety_stop_all(dryer_state_t *st, fault_code_t reason) {
+    for (uint8_t ch = 0; ch < 2u; ch++) {
+        st->z[ch].target_c = 0.0f;
+        st->z[ch].ttl_remaining_s = 0u;
+        st->z[ch].ptc_on = false;
+        st->z[ch].fan_on = false;
+        st->z[ch].fault = reason;
+    }
+    hw_set_ptc(0);
+    hw_set_fans(0);
+}
+
+void safety_tick_1s(dryer_state_t *st) {
+    for (uint8_t ch = 0; ch < 2u; ch++) {
+        if (st->z[ch].ttl_remaining_s > 0u) {
+            st->z[ch].ttl_remaining_s--;
+            if (st->z[ch].ttl_remaining_s == 0u) {
+                safety_stop_zone(st, ch, FAULT_TTL_EXPIRED);
+            }
+        }
+    }
+}
+
+void safety_evaluate(dryer_state_t *st, uint32_t now_ms) {
+    if (!st->ntc_armed && (now_ms - st->boot_ms) >= NTC_ARM_DELAY_MS) {
+        st->ntc_armed = true;
+    }
+
+    /* Ztráta ESP32 už neshazuje běžící sušení — jen přepne na lokální ovládání */
+    if ((now_ms - st->last_ping_ms) > PING_TIMEOUT_MS) {
+        st->link_ok = false;
+    }
+
+    for (uint8_t ch = 0; ch < 2u; ch++) {
+        zone_state_t *z = &st->z[ch];
+
+        if (!z->sensor_ok) {
+            z->ptc_on = false;
+            z->target_c = 0.0f;
+            z->ttl_remaining_s = 0u;
+            z->fault = st->ntc_armed ? FAULT_SENSOR : FAULT_NONE;
+            continue;
+        }
+
+        if (z->ntc_overtemp || z->temp_c >= HARD_CUTOFF_C) {
+            z->ptc_on = false;
+            z->target_c = 0.0f;
+            z->ttl_remaining_s = 0u;
+            z->fault = FAULT_OVERTEMP;
+            continue;
+        }
+
+        if (z->target_c <= 1.0f || z->ttl_remaining_s == 0u) {
+            z->ptc_on = false;
+            continue;
+        }
+
+        /* Nezávislá hystereze ±1.0 °C pro každou komoru */
+        if (z->temp_c <= (z->target_c - 1.0f)) {
+            z->ptc_on = true;
+        } else if (z->temp_c >= (z->target_c + 1.0f)) {
+            z->ptc_on = false;
+        }
+    }
+
+    zone_apply_outputs(st);
+}

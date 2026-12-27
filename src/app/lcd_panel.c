@@ -1,0 +1,312 @@
+#include "lcd_panel.h"
+#include "dryer_config.h"
+#include <string.h>
+
+#define LCD_FRAME_LEN     20u
+#define LCD_INIT_COUNT    16u
+#define LCD_SYNC_BYTE     0x7Eu
+#define LCD_ZONE_SWAP_MS  3000u
+
+/* 7segmentová tabulka číslic 0..9 z 0x080069C4..0x080069CD */
+static const uint8_t LCD_DIGITS[10] = {
+    0xFAu, /* 0 */
+    0x60u, /* 1 */
+    0xD6u, /* 2 */
+    0xF4u, /* 3 */
+    0x6Cu, /* 4 */
+    0xBCu, /* 5 */
+    0xBEu, /* 6 */
+    0xE0u, /* 7 */
+    0xFEu, /* 8 */
+    0xFCu  /* 9 */
+};
+
+/* 9 originálních názvů filamentů pro frame[14..19] z 0x080069CE..0x08006A0C */
+static const uint8_t LCD_FILAMENTS[9][6] = {
+    { 0x04, 0x04, 0x04, 0xCE, 0x1A, 0xEE }, /* 0: ---PLA */
+    { 0x04, 0x04, 0x04, 0xEE, 0xFE, 0xBC }, /* 1: ---ABS */
+    { 0x04, 0x04, 0xCE, 0x9E, 0x8A, 0xBA }, /* 2: --PETG */
+    { 0x04, 0x04, 0x04, 0xCE, 0x9E, 0x8A }, /* 3: ---PET */
+    { 0x04, 0x04, 0x04, 0x04, 0xCE, 0x9A }, /* 4: ----PC */
+    { 0x04, 0x04, 0x04, 0xEE, 0xBC, 0xEE }, /* 5: ---ASA */
+    { 0x04, 0x04, 0x04, 0x04, 0xCE, 0xEE }, /* 6: ----PA */
+    { 0x04, 0xCE, 0xEE, 0x04, 0x9A, 0x8E }, /* 7: -PA-CF */
+    { 0x04, 0x04, 0x04, 0x8A, 0xCE, 0x7A }  /* 8: ---TPU */
+};
+
+static uint8_t lcd_pick_filament(float target_c) {
+    if (target_c <= 52.0f) return 0u; /* PLA  (50 °C) */
+    if (target_c <= 60.0f) return 8u; /* TPU  (60 °C) */
+    if (target_c <= 65.0f) return 2u; /* PETG (65 °C) */
+    if (target_c <= 70.0f) return 4u; /* PC   (70 °C) */
+    return 1u;                        /* ABS  (>70 °C) */
+}
+
+/* 16 boot rámců z 0x08006A60..0x08006B9F */
+static const uint8_t LCD_BOOT_FRAMES[LCD_INIT_COUNT][LCD_FRAME_LEN] = {
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x00},
+    {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x00},
+    {0x00,0x00,0x00,0x00,0x00,0x10,0x00,0x10,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x00},
+    {0x00,0x00,0x00,0x10,0x00,0x10,0x00,0x10,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x00},
+    {0x00,0x00,0x00,0x10,0x00,0x10,0x00,0x10,0x00,0x00,0x00,0x00,0x00,0x00,0xFF,0xFF,0xFE,0xFE,0xFE,0xFF},
+    {0x00,0x00,0xF0,0xFF,0xFF,0xFF,0xFF,0xFF,0x0F,0x00,0x00,0x00,0x00,0x00,0xFF,0xFF,0xFE,0xFE,0xFE,0xFF},
+    {0xFF,0xFF,0xF7,0xFF,0xFF,0xFF,0xFF,0xFF,0x0F,0x00,0x00,0x00,0x00,0x00,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF},
+    {0xFF,0xFF,0xF7,0xFF,0xFF,0xFF,0xFF,0xFF,0x0F,0x00,0x00,0x00,0x00,0x00,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF},
+    {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0x0F,0xFF,0xFF,0xFF,0xFF,0x4F,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF},
+    {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0x1F,0xFF,0xFF,0xFF,0xFF,0x4F,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF},
+    {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0x3F,0xFF,0xFF,0xFF,0xFF,0x4F,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF},
+    {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0x7F,0xFF,0xFF,0xFF,0xFF,0x4F,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF},
+    {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0x4F,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF},
+    {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xCF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF},
+    {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xEF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF},
+    {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF},
+};
+
+static inline void lcd_gpio_set(uint32_t mask)      { GPIO_BOP(GPIOB) = mask; }
+static inline void lcd_gpio_clr(uint32_t mask)      { GPIO_BC(GPIOB)  = mask; }
+static inline uint32_t lcd_gpio_read(uint32_t mask) { return (GPIO_ISTAT(GPIOB) & mask) ? 1u : 0u; }
+
+static void lcd_delay_loops(volatile uint32_t n) {
+    while (n-- > 0u) {
+        __asm__ volatile ("nop");
+    }
+}
+
+/* I2C START dle FUN_080043c0 */
+static void lcd_bus_open(void) {
+    lcd_gpio_set(PIN_LCD_SDA_MASK);
+    lcd_gpio_set(PIN_LCD_SCL_MASK);
+    lcd_delay_loops(0xF0u);
+    lcd_gpio_clr(PIN_LCD_SDA_MASK);
+    lcd_delay_loops(0xF0u);
+    lcd_gpio_clr(PIN_LCD_SCL_MASK);
+}
+
+/* I2C STOP dle FUN_08004418 */
+static void lcd_bus_close(void) {
+    lcd_gpio_clr(PIN_LCD_SDA_MASK);
+    lcd_gpio_set(PIN_LCD_SCL_MASK);
+    lcd_delay_loops(0xF0u);
+    lcd_gpio_set(PIN_LCD_SDA_MASK);
+    lcd_delay_loops(0xF0u);
+}
+
+/* MSB-first byte dle FUN_08004344 */
+static void lcd_tx_byte(uint8_t val) {
+    for (uint8_t bit = 0; bit < 8u; bit++) {
+        if ((val & 0x80u) != 0u) lcd_gpio_set(PIN_LCD_SDA_MASK);
+        else                     lcd_gpio_clr(PIN_LCD_SDA_MASK);
+        val <<= 1;
+        lcd_delay_loops(0x78u);
+        lcd_gpio_set(PIN_LCD_SCL_MASK);
+        lcd_delay_loops(0xF0u);
+        lcd_gpio_clr(PIN_LCD_SCL_MASK);
+        lcd_delay_loops(0x78u);
+    }
+}
+
+/* ACK check dle FUN_080042a4 (1 = NACK/abort) */
+static uint32_t lcd_wait_ack(void) {
+    lcd_gpio_set(PIN_LCD_SDA_MASK);
+    lcd_delay_loops(0x78u);
+    lcd_gpio_set(PIN_LCD_SCL_MASK);
+    uint32_t ack = lcd_gpio_read(PIN_LCD_SDA_MASK);
+    lcd_delay_loops(0xF0u);
+    lcd_gpio_clr(PIN_LCD_SCL_MASK);
+    lcd_delay_loops(0x78u);
+    return ack;
+}
+
+static void lcd_hw_send_frame(const uint8_t *frame, uint8_t len) {
+    if (len > LCD_FRAME_LEN) len = LCD_FRAME_LEN;
+
+    lcd_bus_open();
+    lcd_tx_byte(LCD_SYNC_BYTE);
+    if (lcd_wait_ack() == 1u) {
+        lcd_bus_close();
+        return;
+    }
+
+    lcd_tx_byte(0x00u);
+    if (lcd_wait_ack() == 1u) {
+        lcd_bus_close();
+        return;
+    }
+
+    for (uint8_t i = 0; i < len; i++) {
+        lcd_tx_byte(frame[i]);
+        if (lcd_wait_ack() == 1u) {
+            break;
+        }
+    }
+    lcd_bus_close();
+}
+
+static uint32_t clamp_u32(float v, uint32_t lo, uint32_t hi) {
+    if (v <= (float)lo) return lo;
+    if (v >= (float)hi) return hi;
+    return (uint32_t)(v + 0.5f);
+}
+
+/* Složení času HH:MM:SS do bajtů [2..8] dle FUN_080039f8 */
+static void lcd_encode_time(uint8_t *buf, uint32_t total_s) {
+    uint32_t h = (total_s / 3600u) % 100u;
+    uint32_t m = (total_s / 60u) % 60u;
+    uint32_t s = total_s % 60u;
+
+    uint8_t d[6];
+    d[0] = LCD_DIGITS[h / 10u];
+    d[1] = LCD_DIGITS[h % 10u];
+    d[2] = LCD_DIGITS[m / 10u];
+    d[3] = LCD_DIGITS[m % 10u];
+    d[4] = LCD_DIGITS[s / 10u];
+    d[5] = LCD_DIGITS[s % 10u];
+
+    buf[2] = (uint8_t)(d[0] << 4);
+    buf[3] = (uint8_t)((d[0] >> 4) | (d[1] << 4));
+    buf[4] = (uint8_t)((d[1] >> 4) | (d[2] << 4) | 0x10u); /* dvojtečka */
+    buf[5] = (uint8_t)((d[2] >> 4) | (d[3] << 4));
+    buf[6] = (uint8_t)((d[3] >> 4) | (d[4] << 4) | 0x10u); /* dvojtečka */
+    buf[7] = (uint8_t)((d[4] >> 4) | (d[5] << 4));
+    buf[8] = (uint8_t)(d[5] >> 4);
+}
+
+static uint8_t  s_boot_idx    = 0;
+static bool     s_boot_done   = false;
+static uint32_t s_last_ms     = 0;
+static uint32_t s_last_swap   = 0;
+static uint8_t  s_disp_zone   = 0;
+static uint8_t  s_frame_buf[LCD_FRAME_LEN];
+static bool     s_unit_f      = false;
+
+void lcd_panel_set_fahrenheit(bool en) {
+    s_unit_f  = en;
+    s_last_ms = 0; /* vynutí okamžité překreslení */
+}
+
+bool lcd_panel_is_fahrenheit(void) {
+    return s_unit_f;
+}
+
+void lcd_panel_init_start(uint32_t now_ms) {
+    s_boot_idx  = 0;
+    s_boot_done = false;
+    s_last_ms   = now_ms;
+    s_last_swap = now_ms;
+    s_disp_zone = 0;
+    memset(s_frame_buf, 0, sizeof(s_frame_buf));
+}
+
+void lcd_panel_select_zone(uint8_t zone, uint32_t now_ms) {
+    s_disp_zone = (zone & 1u);
+    s_last_swap = now_ms;
+    s_last_ms   = now_ms - LCD_REFRESH_MS; /* vynutí okamžité překreslení */
+}
+
+static lcd_edit_mode_t s_edit_mode[2]   = { LCD_EDIT_NONE, LCD_EDIT_NONE };
+static float           s_preview_t[2]   = { 50.0f, 50.0f };
+static uint32_t        s_preview_dur[2] = { 4u * 3600u, 4u * 3600u };
+
+void lcd_panel_set_edit(uint8_t ch, lcd_edit_mode_t mode, float preview_temp_c, uint32_t preview_dur_s) {
+    if (ch >= 2u) return;
+    s_edit_mode[ch]   = mode;
+    s_preview_t[ch]   = preview_temp_c;
+    s_preview_dur[ch] = preview_dur_s;
+    if (mode != LCD_EDIT_NONE) {
+        s_disp_zone = ch; /* při editaci hned přepni na upravovanou komoru */
+    }
+}
+
+void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
+    if (!s_boot_done) {
+        if (s_boot_idx == 0 || (now_ms - s_last_ms) >= LCD_BOOT_DELAY_MS) {
+            lcd_hw_send_frame(LCD_BOOT_FRAMES[s_boot_idx], LCD_FRAME_LEN);
+            s_last_ms = now_ms;
+            s_boot_idx++;
+            if (s_boot_idx >= LCD_INIT_COUNT) {
+                s_boot_done = true;
+            }
+        }
+        return;
+    }
+
+    /* Automatické přepínání L/R jen když zrovna needituješ */
+    if (s_edit_mode[s_disp_zone] != LCD_EDIT_NONE) {
+        s_last_swap = now_ms;
+    } else if ((now_ms - s_last_swap) >= LCD_ZONE_SWAP_MS) {
+        s_last_swap = now_ms;
+        s_disp_zone ^= 1u;
+    }
+
+    if ((now_ms - s_last_ms) < LCD_REFRESH_MS) {
+        return;
+    }
+    s_last_ms = now_ms;
+
+    const zone_state_t *z  = &st->z[s_disp_zone];
+    lcd_edit_mode_t     em = s_edit_mode[s_disp_zone];
+    bool running   = (z->target_c > 1.0f && z->ttl_remaining_s > 0u);
+    bool blink_off = (em != LCD_EDIT_NONE) && (((now_ms / 300u) & 1u) != 0u);
+
+    float disp_t_f = (em == LCD_EDIT_TEMP || em == LCD_EDIT_PRESET) ? s_preview_t[s_disp_zone] : z->temp_c;
+    if (s_unit_f) {
+        disp_t_f = disp_t_f * 1.8f + 32.0f;
+    }
+    uint32_t temp     = clamp_u32(disp_t_f, 0u, 199u);
+    uint32_t rh       = clamp_u32(z->rh_pct, 5u, 99u);
+    uint32_t disp_sec = (em == LCD_EDIT_TIME || !running) ? s_preview_dur[s_disp_zone] : z->ttl_remaining_s;
+
+    memset(s_frame_buf, 0, sizeof(s_frame_buf));
+
+    /* Čas HH:MM:SS do bajtů [2..8] (při editaci času bliká) */
+    if (!(em == LCD_EDIT_TIME && blink_off)) {
+        lcd_encode_time(s_frame_buf, disp_sec);
+    }
+
+    /* Vlhkost do bajtů [9..10] dle FUN_08005080 (bit 0 = ikona %) */
+    s_frame_buf[9]  = (uint8_t)(LCD_DIGITS[(rh / 10u) % 10u] | 0x01u);
+    s_frame_buf[10] = (uint8_t)(LCD_DIGITS[rh % 10u] | 0x01u);
+
+    /* Teplota do bajtů [11..12] (při editaci teploty blikají číslice, ikona °C/°F svítí) */
+    if (em == LCD_EDIT_TEMP && blink_off) {
+        s_frame_buf[11] = 0x00u;
+        s_frame_buf[12] = s_unit_f ? 0x00u : 0x01u;
+    } else {
+        s_frame_buf[11] = (uint8_t)(LCD_DIGITS[(temp / 10u) % 10u] | (temp >= 100u ? 0x01u : 0x00u));
+        s_frame_buf[12] = (uint8_t)(LCD_DIGITS[temp % 10u] | (s_unit_f ? 0x00u : 0x01u));
+    }
+    if (s_unit_f) {
+        s_frame_buf[LCD_UNIT_F_BYTE] |= LCD_UNIT_F_MASK;
+    }
+
+    /* Indikátor vybrané komory L / R */
+    if (s_disp_zone == 0u) {
+        s_frame_buf[2] |= 0x08u;   /* L */
+    } else {
+        s_frame_buf[13] |= 0x40u;  /* R */
+    }
+
+    /* 7dílná animace topení (frame[8] bity 4..7 + frame[13] bity 7, 5, 4) */
+    if (z->ptc_on) {
+        static uint8_t anim_step = 0u;
+        anim_step = (uint8_t)((anim_step + 1u) % 8u);
+        uint8_t bar = (uint8_t)((1u << anim_step) - 1u); /* 0..0x7F */
+        s_frame_buf[8]  |= (uint8_t)((bar & 0x0Fu) << 4);
+        s_frame_buf[13] |= (uint8_t)(((bar >> 4) & 1u) << 7);
+        s_frame_buf[13] |= (uint8_t)(((bar >> 5) & 1u) << 5);
+        s_frame_buf[13] |= (uint8_t)(((bar >> 6) & 1u) << 4);
+    }
+
+    /* Název filamentu do bajtů [14..19] (při editaci presetu bliká) */
+    if (em == LCD_EDIT_PRESET && blink_off) {
+        /* ponecháno 0x00 z memsetu */
+    } else if (running || em != LCD_EDIT_NONE) {
+        float fil_t = running ? z->target_c : s_preview_t[s_disp_zone];
+        uint8_t fidx = lcd_pick_filament(fil_t);
+        memcpy(&s_frame_buf[14], LCD_FILAMENTS[fidx], 6u);
+    } else {
+        memset(&s_frame_buf[14], 0x04u, 6u);
+    }
+
+    lcd_hw_send_frame(s_frame_buf, LCD_FRAME_LEN);
+}

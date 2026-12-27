@@ -1,0 +1,19 @@
+#pragma once
+#include <stdint.h>
+#include "safety.h"
+
+typedef enum {
+    LCD_EDIT_NONE   = 0,
+    LCD_EDIT_TEMP   = 1,
+    LCD_EDIT_TIME   = 2,
+    LCD_EDIT_PRESET = 3
+} lcd_edit_mode_t;
+
+void lcd_panel_set_edit(uint8_t ch, lcd_edit_mode_t mode, float preview_temp_c, uint32_t preview_dur_s);
+
+void lcd_panel_init_start(uint32_t now_ms);
+void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms);
+void lcd_panel_select_zone(uint8_t zone, uint32_t now_ms);
+
+void lcd_panel_set_fahrenheit(bool en);
+bool lcd_panel_is_fahrenheit(void);
