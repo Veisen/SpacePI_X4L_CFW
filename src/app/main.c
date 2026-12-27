@@ -39,9 +39,9 @@ int main(void) {
     lcd_edit_mode_t edit_mode[2] = { LCD_EDIT_NONE, LCD_EDIT_NONE };
     uint32_t        edit_ms[2]   = { 0u, 0u };
 
-    #ifdef USE_BOOTLOADER
+#ifdef USE_BOOTLOADER
     SCB->VTOR = APP_BASE_ADDR;
-    #endif
+#endif
 
     hw_init();
     uint32_t now = millis_now();
@@ -56,11 +56,11 @@ int main(void) {
         hw_watchdog_feed();
         now = millis_now();
 
-    if (uart0_read_line(line, sizeof(line)) > 0) {
+        if (uart0_read_line(line, sizeof(line)) > 0) {
             proto_uart_feed_line(line, &state, now);
         }
 
-    uint8_t btn = hw_buttons_poll(now);
+        uint8_t btn = hw_buttons_poll(now);
         if (btn != 0u) {
             if (btn & 1u) { /* Krátký PA2: přepnutí L / R */
                 if (edit_mode[active_zone] != LCD_EDIT_NONE) {
@@ -98,9 +98,10 @@ int main(void) {
                 edit_ms[active_zone] = now;
 
                 if (edit_mode[active_zone] == LCD_EDIT_TEMP) {
+                    float max_t = safety_get_soft_max_c();
                     float t = loc_set[active_zone] + (float)dir;
                     if (t < 35.0f) t = 35.0f;
-                    if (t > 70.0f) t = 70.0f;
+                    if (t > max_t) t = max_t;
                     loc_set[active_zone] = t;
                 } else if (edit_mode[active_zone] == LCD_EDIT_TIME) {
                     int32_t d = (int32_t)loc_dur[active_zone] + (dir * 1800); /* ±30 min */

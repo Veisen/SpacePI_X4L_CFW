@@ -22,12 +22,14 @@
 #define NTC_ARM_DELAY_MS    5000u       /* náběhová prodleva z originálu */
 
 /* Bezpečnostní a provozní limity */
-#define SOFT_TEMP_MAX_C     70.0f       /* ABS/PC strop */
-#define HARD_CUTOFF_C       85.0f       /* Havarijní strop komory v GD32 */
-#define PING_TIMEOUT_MS     5000u       /* Ztráta ESP32 -> shoz topení */
-#define DEFAULT_TTL_S       120u
-#define LCD_BOOT_DELAY_MS   110u        /* ~0x6E z původního FW */
-#define LCD_REFRESH_MS      350u        /* Neblokující refresh */
+#define SOFT_TEMP_MAX_C        70.0f    /* Výchozí ABS/PC strop */
+#define HARD_CUTOFF_C          85.0f    /* Výchozí havarijní strop komory v GD32 */
+#define SOFT_TEMP_OVERRIDE_C   90.0f    /* High-Temp Override strop */
+#define HARD_CUTOFF_OVERRIDE_C 105.0f   /* High-Temp Override havarijní strop komory */
+#define PING_TIMEOUT_MS        5000u    /* Ztráta ESP32 -> přepnutí na lokální ovládání */
+#define DEFAULT_TTL_S          120u
+#define LCD_BOOT_DELAY_MS      110u     /* ~0x6E z původního FW */
+#define LCD_REFRESH_MS         350u     /* Neblokující refresh */
 
 /* Verze FW a sdílená konfigurace bootloaderu (GD32F303CB: 128KB Flash, 32KB SRAM) */
 #define FW_VERSION_STR      "X4L-1.0.0"

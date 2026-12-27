@@ -56,6 +56,24 @@ static pid_zone_t s_pid[2];
 static uint8_t    s_pid_div = 0u;
 static uint32_t   s_pwm_win_ms = 0u;
 
+static bool  s_hi_temp       = false;
+static float s_soft_max_c    = SOFT_TEMP_MAX_C;
+static float s_hard_cutoff_c = HARD_CUTOFF_C;
+
+void safety_set_high_temp(bool en) {
+    s_hi_temp       = en;
+    s_soft_max_c    = en ? SOFT_TEMP_OVERRIDE_C   : SOFT_TEMP_MAX_C;
+    s_hard_cutoff_c = en ? HARD_CUTOFF_OVERRIDE_C : HARD_CUTOFF_C;
+}
+
+float safety_get_soft_max_c(void) {
+    return s_soft_max_c;
+}
+
+bool safety_is_high_temp(void) {
+    return s_hi_temp;
+}
+
 static void pid_reset(pid_zone_t *p) {
     p->state = PID_STATE_OFF;
     p->target_c = 0u;
@@ -359,7 +377,7 @@ void safety_set_zone(dryer_state_t *st, uint8_t ch, float target_c, uint32_t ttl
     }
 
     if (target_c < 0.0f) target_c = 0.0f;
-    if (target_c > SOFT_TEMP_MAX_C) target_c = SOFT_TEMP_MAX_C;
+    if (target_c > s_soft_max_c) target_c = s_soft_max_c;
 
     z->target_c = target_c;
     z->ttl_remaining_s = (ttl_s > 0u) ? ttl_s : DEFAULT_TTL_S;
@@ -412,7 +430,7 @@ void safety_tick_1s(dryer_state_t *st) {
         s_pid_div = 0u;
         for (uint8_t ch = 0u; ch < 2u; ch++) {
             zone_state_t *z = &st->z[ch];
-            if (!z->sensor_ok || z->ntc_overtemp || z->temp_c >= HARD_CUTOFF_C ||
+            if (!z->sensor_ok || z->ntc_overtemp || z->temp_c >= s_hard_cutoff_c ||
                 z->target_c <= 1.0f || z->ttl_remaining_s == 0u) {
                 pid_reset(&s_pid[ch]);
                 continue;
@@ -462,7 +480,7 @@ void safety_evaluate(dryer_state_t *st, uint32_t now_ms) {
             continue;
         }
 
-        if (z->ntc_overtemp || z->temp_c >= HARD_CUTOFF_C) {
+        if (z->ntc_overtemp || z->temp_c >= s_hard_cutoff_c) {
             z->ptc_on = false;
             z->target_c = 0.0f;
             z->ttl_remaining_s = 0u;

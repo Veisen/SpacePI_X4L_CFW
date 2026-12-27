@@ -11,9 +11,11 @@
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER = "X4L-1.0.0";
+static const char *EXPECTED_MCU_VER  = "X4L-1.0.0";
 static bool        g_mcu_ver_checked = false;
 static bool        g_mcu_flashing    = false;
+static bool        g_hitemp_synced   = false;
+static uint32_t    g_last_ver_ms     = 0;
 
 static bool flash_embedded_mcu_fw();
 
@@ -35,7 +37,6 @@ static constexpr uint32_t WIFI_CONNECT_MS    = 15000;
 static constexpr uint32_t MQTT_PUB_MS        = 5000;
 static constexpr uint32_t TTL_REFRESH_STEP_S = 30;
 static constexpr uint32_t GD32_LEASE_TTL_S   = 120;
-static constexpr float    MAX_TARGET_C       = 70.0f;
 
 struct DeviceConfig {
     String   wifi_ssid;
@@ -47,6 +48,7 @@ struct DeviceConfig {
     String   mqtt_user;
     String   mqtt_pass;
     String   mqtt_base;
+    bool     hi_temp;
 };
 
 /* ==================== STAV ==================== */
@@ -112,6 +114,10 @@ static bool     g_pub_dirty    = false;
 static char   g_rx_line[180];
 static size_t g_rx_pos = 0;
 
+static float max_target_c() {
+    return g_cfg.hi_temp ? 90.0f : 70.0f;
+}
+
 /* ==================== NVS KONFIGURACE ==================== */
 static void load_config() {
     prefs.begin("dryer_cfg", true);
@@ -124,6 +130,7 @@ static void load_config() {
     g_cfg.mqtt_user = prefs.getString("mq_user", "");
     g_cfg.mqtt_pass = prefs.getString("mq_pass", "");
     g_cfg.mqtt_base = prefs.getString("mq_base", "dryer");
+    g_cfg.hi_temp   = prefs.getBool("hi_temp", false);
     prefs.end();
 
     if (g_cfg.hostname.length() == 0) g_cfg.hostname = DEFAULT_HOSTNAME;
@@ -142,6 +149,7 @@ static void save_config(const DeviceConfig &c) {
     prefs.putString("mq_user", c.mqtt_user);
     prefs.putString("mq_pass", c.mqtt_pass);
     prefs.putString("mq_base", c.mqtt_base);
+    prefs.putBool("hi_temp", c.hi_temp);
     prefs.end();
 }
 
@@ -225,7 +233,7 @@ static void apply_mqtt_settings() {
     if (g_cfg.mqtt_host.length() == 0) return;
 
     mqtt.setServer(g_cfg.mqtt_host.c_str(), g_cfg.mqtt_port);
-    mqtt.setBufferSize(900);
+    mqtt.setBufferSize(960);
     g_mqtt_configured = true;
     g_last_mqtt_ms = 0;
 }
@@ -272,6 +280,11 @@ static void gd32_send(const char *cmd) {
     DryerSerial.print('\n');
 }
 
+static void gd32_sync_hitemp() {
+    gd32_send(g_cfg.hi_temp ? "HITEMP 1" : "HITEMP 0");
+    g_hitemp_synced = true;
+}
+
 static void gd32_push_zone(uint8_t ch, float target_c, uint32_t ttl_s, bool fan_on) {
     char cmd[64];
     snprintf(cmd, sizeof(cmd), "SETZ %u %.1f %lu %u",
@@ -315,7 +328,8 @@ static void stop_all() {
 static void start_zone(uint8_t ch, float target_c, uint32_t duration_s, bool fan_on) {
     if (ch >= 2u) return;
     if (target_c < 0.0f) target_c = 0.0f;
-    if (target_c > MAX_TARGET_C) target_c = MAX_TARGET_C;
+    float max_t = max_target_c();
+    if (target_c > max_t) target_c = max_t;
     if (duration_s == 0 || target_c < 1.0f) {
         stop_zone(ch);
         return;
@@ -400,7 +414,7 @@ static size_t build_status_json(char *buf, size_t len) {
     return (size_t)snprintf(
         buf, len,
         "{"
-        "\"online\":%s,\"link_ok\":%s,\"ap_mode\":%s,\"wifi_rssi\":%d,\"uptime_s\":%lu,"
+        "\"online\":%s,\"link_ok\":%s,\"ap_mode\":%s,\"hi_temp\":%s,\"max_t\":%.0f,\"wifi_rssi\":%d,\"uptime_s\":%lu,"
         "\"zones\":["
         "{\"id\":0,\"name\":\"L\",\"active\":%s,\"temp_c\":%.1f,\"rh_pct\":%.1f,\"target_c\":%.1f,"
         "\"remaining_s\":%lu,\"gd32_ttl_s\":%lu,\"ptc\":%s,\"fan\":%s,\"fault\":%u,\"fault_str\":\"%s\",\"ntc_c\":%s,"
@@ -410,7 +424,8 @@ static size_t build_status_json(char *buf, size_t len) {
         "\"auto\":%s,\"auto_rh\":%.0f,\"auto_t\":%.0f}"
         "]}",
         online ? "true" : "false", g_link_ok ? "true" : "false",
-        g_ap_active ? "true" : "false", rssi, (unsigned long)(now / 1000u),
+        g_ap_active ? "true" : "false", g_cfg.hi_temp ? "true" : "false", max_target_c(),
+        rssi, (unsigned long)(now / 1000u),
         g_plan[0].active ? "true" : "false", g_z[0].temp_c, g_z[0].rh_pct, g_z[0].target_c,
         (unsigned long)g_plan[0].remaining_s, (unsigned long)g_z[0].ttl_s,
         g_z[0].ptc_on ? "true" : "false", g_z[0].fan_on ? "true" : "false",
@@ -424,23 +439,6 @@ static size_t build_status_json(char *buf, size_t len) {
 }
 
 /* ==================== UART PARSER & TLAČÍTKA ==================== */
-struct DryerPreset {
-    float    temp_c;
-    uint32_t duration_s;
-};
-
-static const DryerPreset BTN_PRESETS[] = {
-    { 50.0f, 4u * 3600u }, /* PLA  */
-    { 60.0f, 6u * 3600u }, /* PETG */
-    { 65.0f, 6u * 3600u }, /* ABS  */
-    { 70.0f, 8u * 3600u }  /* PC   */
-};
-static constexpr uint8_t BTN_PRESET_CNT = sizeof(BTN_PRESETS) / sizeof(BTN_PRESETS[0]);
-
-static uint8_t  g_preset_idx[2] = { 0, 0 };
-static float    g_btn_target[2] = { 50.0f, 50.0f };
-static uint32_t g_btn_dur_s[2]  = { 4u * 3600u, 4u * 3600u };
-
 static void handle_gd32_btn(const char *line) {
     unsigned int ch = 0;
     float temp_c = 0.0f;
@@ -492,6 +490,7 @@ static void handle_gd32_line(const char *line, uint32_t now_ms) {
             &t[1], &rh[1], &tgt[1], &ttl[1], &ptc[1], &fan[1], &flt[1], &ntc[1],
             &lnk);
         if (n == 17) {
+            bool was_online = gd32_is_online(now_ms);
             for (uint8_t i = 0; i < 2u; i++) {
                 g_z[i].temp_c    = t[i];
                 g_z[i].rh_pct    = rh[i];
@@ -512,6 +511,9 @@ static void handle_gd32_line(const char *line, uint32_t now_ms) {
             g_link_ok    = (lnk != 0);
             g_last_rx_ms = now_ms;
             g_has_stat   = true;
+            if (!was_online || !g_hitemp_synced) {
+                gd32_sync_hitemp();
+            }
         }
     }
 }
@@ -588,7 +590,8 @@ static bool flash_embedded_mcu_fw() {
     DryerSerial.print("GO\n");
     uart_wait_reply("OK", 2000);
     Serial.println("[MCU-OTA] Done, MCU rebooting");
-    g_mcu_flashing = false;
+    g_mcu_flashing    = false;
+    g_hitemp_synced   = false;
     return true;
 }
 
@@ -665,7 +668,7 @@ static void mqtt_tick(uint32_t now_ms) {
     if (g_pub_dirty || (now_ms - g_last_pub_ms) >= MQTT_PUB_MS) {
         g_last_pub_ms = now_ms;
         g_pub_dirty   = false;
-        char body[860];
+        char body[920];
         build_status_json(body, sizeof(body));
         String topic = g_cfg.mqtt_base + "/status";
         mqtt.publish(topic.c_str(), body, true);
@@ -683,7 +686,7 @@ static String html_escape(const String &s) {
 }
 
 static void send_status_json() {
-    char body[860];
+    char body[920];
     build_status_json(body, sizeof(body));
     server.sendHeader("Access-Control-Allow-Origin", "*");
     server.send(200, "application/json", body);
@@ -728,7 +731,7 @@ static void set_auto_zone(uint8_t ch, bool en, float rh, float target, uint32_t 
     if (ch >= 2u) return;
     g_auto[ch].enabled           = en;
     g_auto[ch].rh_start          = constrain(rh, 15.0f, 60.0f);
-    g_auto[ch].target_c          = constrain(target, 35.0f, MAX_TARGET_C);
+    g_auto[ch].target_c          = constrain(target, 35.0f, max_target_c());
     g_auto[ch].max_mins          = constrain(max_m, 15u, 720u);
     g_auto[ch].high_since_ms     = 0;
     g_auto[ch].cooldown_until_ms = 0;
@@ -793,7 +796,7 @@ static void handle_setup_get() {
         "input,select{width:100%;box-sizing:border-box;background:#0d1117;color:#fff;border:1px solid #30363d;border-radius:6px;padding:8px;margin-top:3px}"
         "button{background:#238636;color:#fff;border:0;border-radius:6px;padding:10px 14px;font-weight:600;cursor:pointer;margin-top:12px;width:100%}"
         "button.sec{background:#30363d;margin-top:6px}a{color:#58a6ff}</style></head><body>"
-        "<div class='card'><strong>Setup Wizard</strong> <span style='float:right'><a href='/'>Dashboard</a></span>"
+        "<div class='card'><strong>Setup Wizard</strong> <span style='float:right'><a href='/'>Dashboard</a> | <a href='/update'>OTA</a></span>"
         "<form method='POST' action='/setup'>"
         "<label>Wi-Fi síť <select id='netSel' onchange='ssid.value=this.value'><option value=''>-- načítám --</option></select></label>"
         "<label>SSID <input id='ssid' name='ssid' value='");
@@ -823,6 +826,10 @@ static void handle_setup_get() {
         "<label>MQTT base topic <input name='mq_base' value='");
     page += html_escape(g_cfg.mqtt_base);
     page += F("'></label>"
+        "<label style='color:#f85149;margin-top:12px'>"
+        "<input type='checkbox' name='hi_temp' value='1' style='width:auto' ");
+    if (g_cfg.hi_temp) page += F("checked");
+    page += F("> High-Temp Override (až 90 °C, havarijní strop 105 °C – na vlastní riziko!)</label>"
         "<button type='submit'>Uložit a připojit</button></form>"
         "<button class='sec' onclick='scan()'>Skenovat Wi-Fi</button></div>"
         "<script>async function scan(){const r=await(await fetch('/api/scan')).json();"
@@ -844,6 +851,7 @@ static void handle_setup_post() {
     if (server.hasArg("mq_user")) c.mqtt_user = server.arg("mq_user");
     if (server.hasArg("mq_pass")) c.mqtt_pass = server.arg("mq_pass");
     if (server.hasArg("mq_base")) c.mqtt_base = server.arg("mq_base");
+    c.hi_temp = server.hasArg("hi_temp");
 
     if (c.hostname.length() == 0) c.hostname = DEFAULT_HOSTNAME;
     if (c.mqtt_base.length() == 0) c.mqtt_base = "dryer";
@@ -851,6 +859,7 @@ static void handle_setup_post() {
 
     g_cfg = c;
     save_config(g_cfg);
+    gd32_sync_hitemp();
     apply_mqtt_settings();
     begin_sta_connect(millis());
 
@@ -870,12 +879,13 @@ body{font-family:system-ui,sans-serif;background:#121417;color:#e6e9ef;max-width
 .row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0}
 .big{font-size:1.9em;font-weight:700}.mut{color:#8b949e;font-size:.88em}
 .ok{color:#3fb950}.err{color:#f85149}
+.badge{background:#da3633;color:#fff;font-size:.75em;font-weight:700;padding:2px 6px;border-radius:4px;margin-left:6px;display:none}
 button{background:#238636;color:#fff;border:0;border-radius:6px;padding:8px 10px;font-weight:600;cursor:pointer}
 button.sec{background:#30363d}button.stop{background:#da3633;width:100%;margin-top:8px}
 input{background:#0d1117;color:#fff;border:1px solid #30363d;border-radius:6px;padding:6px;width:68px}
 a{color:#58a6ff;text-decoration:none}
 </style></head><body>
-<div class="row"><strong>Filament Dryer</strong><span id="lnk" class="mut">...</span><span class="mut">Wi-Fi: <b id="rssi">--</b> dBm | <a href="/setup">Setup</a></span></div>
+<div class="row"><strong>Filament Dryer<span id="hiBadge" class="badge">90°C</span></strong><span id="lnk" class="mut">...</span><span class="mut">Wi-Fi: <b id="rssi">--</b> dBm | <a href="/setup">Setup</a></span></div>
 <div class="grid" id="zones"></div>
 <button class="stop" onclick="fetch('/api/stop',{method:'POST'}).then(upd)">STOP VŠE</button>
 <script>
@@ -916,7 +926,10 @@ async function upd(){
     $('lnk').textContent=d.online?'GD32 ONLINE':'GD32 OFFLINE';
     $('lnk').className=d.online?'ok':'err';
     $('rssi').textContent=d.ap_mode?'AP':d.wifi_rssi;
+    $('hiBadge').style.display=d.hi_temp?'inline-block':'none';
+    const maxT=d.max_t||70;
     d.zones.forEach((z,i)=>{
+      $('inT'+i).max=maxT;$('auT'+i).max=maxT;
       $('t'+i).textContent=z.temp_c.toFixed(1);$('rh'+i).textContent=z.rh_pct.toFixed(0);
       $('tgt'+i).textContent=z.target_c.toFixed(0);$('rem'+i).textContent=fmt(z.remaining_s);
       $('ntc'+i).textContent=z.ntc_c??'--';$('ptc'+i).textContent=z.ptc?'ON':'OFF';
@@ -988,7 +1001,7 @@ void setup() {
     server.begin();
 
     uint32_t now = millis();
-    g_last_ping_ms = g_last_stat_ms = g_last_1s_ms = now;
+    g_last_ping_ms = g_last_stat_ms = g_last_1s_ms = g_last_ver_ms = now;
     begin_sta_connect(now);
 }
 
@@ -998,14 +1011,21 @@ void loop() {
     poll_boot_button(now);
     poll_gd32_uart(now);
 
-    if ((now - g_last_ping_ms) >= PING_INTERVAL_MS) {
-        g_last_ping_ms = now;
-        gd32_send("PING");
-    }
+    if (!g_mcu_flashing) {
+        if ((now - g_last_ping_ms) >= PING_INTERVAL_MS) {
+            g_last_ping_ms = now;
+            gd32_send("PING");
+        }
 
-    if ((now - g_last_stat_ms) >= STAT_INTERVAL_MS) {
-        g_last_stat_ms = now;
-        gd32_send("STAT");
+        if ((now - g_last_stat_ms) >= STAT_INTERVAL_MS) {
+            g_last_stat_ms = now;
+            gd32_send("STAT");
+        }
+
+        if (!g_mcu_ver_checked && g_has_stat && (now - g_last_ver_ms) >= 3000u) {
+            g_last_ver_ms = now;
+            gd32_send("VER");
+        }
     }
 
     if ((now - g_last_1s_ms) >= 1000u) {

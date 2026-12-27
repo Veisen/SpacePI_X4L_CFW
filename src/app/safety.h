@@ -37,6 +37,9 @@ void hw_set_fans(uint8_t mask);
 
 void safety_init(dryer_state_t *st, uint32_t now_ms);
 void safety_on_ping(dryer_state_t *st, uint32_t now_ms);
+void safety_set_high_temp(bool en);
+float safety_get_soft_max_c(void);
+bool safety_is_high_temp(void);
 void safety_set_zone(dryer_state_t *st, uint8_t ch, float target_c, uint32_t ttl_s, bool fan_on, uint32_t now_ms);
 void safety_stop_zone(dryer_state_t *st, uint8_t ch, fault_code_t reason);
 void safety_stop_all(dryer_state_t *st, fault_code_t reason);

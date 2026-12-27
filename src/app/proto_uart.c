@@ -69,6 +69,13 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms) 
         return;
     }
 
+    if (strncmp(line, "HITEMP ", 7) == 0) {
+        bool en = (line[7] == '1');
+        safety_set_high_temp(en);
+        uart0_send_line(en ? "OK HITEMP 1\n" : "OK HITEMP 0\n");
+        return;
+    }
+
     if (strcmp(line, "ENTER_BOOT") == 0) {
         safety_stop_all(st, FAULT_NONE);
         uart0_send_line("OK BOOT\n");
