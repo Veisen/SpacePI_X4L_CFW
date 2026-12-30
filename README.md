@@ -97,6 +97,20 @@ When MQTT is configured, status is published to `<mqtt_base>/status`. Commands u
 
 On the documented `Dryer_Pro_V14` board, J12 pin 3 supplies 5 V through an AMS1117 regulator from 12 V. Monitor the regulator and 5 V rail; use a 12 V-to-5 V buck converter if the regulator overheats or the rail sags.
 
+### ST-Link to GD32 (SWD)
+
+Connect by **signal name**, not by assumed connector pin number; ST-Link adapters and board revisions can use different connector layouts.
+
+| ST-Link signal | GD32F303CB signal | Notes |
+| --- | --- | --- |
+| `SWDIO` | `PA13 / SWDIO` | Required |
+| `SWCLK` | `PA14 / SWCLK` | Required |
+| `GND` | `GND` | Common ground |
+| `NRST` | `NRST` | Recommended; useful for connect-under-reset |
+| `VTref` / target reference | Target `3.3 V` reference | Sense/reference only when required by the adapter; never connect to 5 V |
+
+`SWO` is not used. Check the labels or documentation for both the ST-Link and the specific dryer PCB revision before connecting; do not guess pad locations. `VTref` is not necessarily a target power output. Keep mains disconnected and power the target only through a board-approved, isolated low-voltage method. Do not power the dryer or its whole board from the ST-Link's `3.3 V`/`VCC` pin.
+
 ## Flash and update
 
 Download binaries from [GitHub Releases](https://github.com/Veisen/SpacePI_X4L_CFW/releases) or a GitHub Actions artifact. The cross-platform Python CLI can download the latest published release automatically; use `--tag` to select a version or pass local files for offline work.
