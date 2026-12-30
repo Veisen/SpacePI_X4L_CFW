@@ -27,15 +27,15 @@ flowchart LR
         Sensors["2x AHT20<br/>2x heater NTC"] --> MCU["GD32F303CB<br/>bootloader + control app"]
         LocalUI["Buttons + LCD"] <--> MCU
         MCU --> Outputs["2x PTC heaters<br/>2x fans"]
-        MCU <-->|"UART 115200"| ESP["ESP32-C3"]
-        ESP -->| "MCU firmware update over UART" | MCU
+        MCU <-->|UART 115200| ESP["ESP32-C3"]
+        ESP -->|MCU firmware update over UART| MCU
     end
 
-    Browser["Browser / Web UI"] <-->|"Wi-Fi / HTTP"| ESP
-    Broker["MQTT broker"] <-->|"Wi-Fi / MQTT"| ESP
-    Klipper["Klipper + Moonraker<br/>(optional)"] <-->|"HTTP API"| ESP
+    Browser["Browser / Web UI"] <-->|Wi-Fi / HTTP| ESP
+    Broker["MQTT broker"] <-->|Wi-Fi / MQTT| ESP
+    Klipper["Klipper + Moonraker<br/>(optional)"] <-->|HTTP API| ESP
 
-    STLink["ST-Link + OpenOCD"] -->|"SWD"| MCU
+    STLink["ST-Link + OpenOCD"] -->|SWD| MCU
     USB["USB + esptool"] --> ESP
     Actions["GitHub Actions"] --> Releases["Firmware release assets"]
 ```
