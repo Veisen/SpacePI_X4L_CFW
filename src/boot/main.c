@@ -96,7 +96,9 @@ static const char *parse_dec(const char *p, uint32_t *out) {
     if (*p < '0' || *p > '9') return NULL;
     uint32_t v = 0;
     while (*p >= '0' && *p <= '9') {
-        v = v * 10u + (uint32_t)(*p++ - '0');
+        uint32_t digit = (uint32_t)(*p++ - '0');
+        if (v > (UINT32_MAX - digit) / 10u) return NULL;
+        v = v * 10u + digit;
     }
     *out = v;
     return p;
@@ -177,7 +179,8 @@ static int flash_erase_app(uint32_t size) {
 }
 
 static int flash_write_chunk(uint32_t offset, const uint8_t *data, uint32_t len) {
-    if ((offset & 3u) != 0u || (offset + len) > APP_MAX_SIZE) return -1;
+    if (len == 0u || len > APP_MAX_SIZE || (offset & 3u) != 0u ||
+        offset > APP_MAX_SIZE - len) return -1;
 
     fmc_unlock();
     fmc_flag_clear(FMC_FLAG_BANK0_END | FMC_FLAG_BANK0_WPERR | FMC_FLAG_BANK0_PGERR);

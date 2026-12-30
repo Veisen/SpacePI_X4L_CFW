@@ -34,6 +34,19 @@ static const uint8_t LCD_FILAMENTS[9][6] = {
     { 0x04, 0x04, 0x04, 0x8A, 0xCE, 0x7A }  /* 8: ---TPU */
 };
 
+static const uint8_t LCD_PREHEAT_LABEL[6] = {
+    0xCEu, 0x6Eu, 0x9Eu, 0x04u, 0x04u, 0x04u
+};
+static const uint8_t LCD_RH_OFF_LABEL[6] = {
+    0x6Eu, 0x6Cu, 0x04u, 0xFAu, 0x8Eu, 0x8Eu
+};
+static const uint8_t LCD_RH_ON_LABEL[6] = {
+    0x6Eu, 0x6Cu, 0x04u, 0xFAu, 0x6Au, 0x04u
+};
+static const uint8_t LCD_RH_SET_LABEL[6] = {
+    0x6Eu, 0x6Cu, 0x04u, 0xBCu, 0x9Eu, 0x8Au
+};
+
 static uint8_t lcd_pick_filament(float target_c) {
     if (target_c <= 52.0f) return 0u; /* PLA  (50 °C) */
     if (target_c <= 60.0f) return 8u; /* TPU  (60 °C) */
@@ -206,14 +219,55 @@ void lcd_panel_select_zone(uint8_t zone, uint32_t now_ms) {
 static lcd_edit_mode_t s_edit_mode[2]   = { LCD_EDIT_NONE, LCD_EDIT_NONE };
 static float           s_preview_t[2]   = { 50.0f, 50.0f };
 static uint32_t        s_preview_dur[2] = { 4u * 3600u, 4u * 3600u };
+static bool            s_preview_rh_finish[2] = { false, false };
+static float           s_preview_rh_target[2] = { RH_FINISH_DEFAULT_PCT, RH_FINISH_DEFAULT_PCT };
+static char            s_preview_label[2][PRESET_LABEL_MAX + 1u] = { "PLA", "PLA" };
 
-void lcd_panel_set_edit(uint8_t ch, lcd_edit_mode_t mode, float preview_temp_c, uint32_t preview_dur_s) {
+void lcd_panel_set_edit(uint8_t ch, lcd_edit_mode_t mode, float preview_temp_c,
+                        uint32_t preview_dur_s, bool rh_finish_enabled,
+                        float rh_target_pct, const char *preview_label) {
     if (ch >= 2u) return;
     s_edit_mode[ch]   = mode;
     s_preview_t[ch]   = preview_temp_c;
     s_preview_dur[ch] = preview_dur_s;
+    s_preview_rh_finish[ch] = rh_finish_enabled;
+    s_preview_rh_target[ch] = rh_target_pct;
+    memset(s_preview_label[ch], 0, sizeof(s_preview_label[ch]));
+    if (preview_label != NULL) {
+        size_t i = 0u;
+        while (i < PRESET_LABEL_MAX && preview_label[i] != '\0') {
+            s_preview_label[ch][i] = preview_label[i];
+            i++;
+        }
+    }
     if (mode != LCD_EDIT_NONE) {
         s_disp_zone = ch; /* při editaci hned přepni na upravovanou komoru */
+    }
+}
+
+static uint8_t lcd_encode_label_char(char c) {
+    if (c >= '0' && c <= '9') return LCD_DIGITS[c - '0'];
+    switch (c) {
+        case 'A': return 0xEEu;
+        case 'B': return 0xFEu;
+        case 'C': return 0x9Au;
+        case 'D': return 0x7Eu;
+        case 'E': return 0x9Eu;
+        case 'F': return 0x8Eu;
+        case 'G': return 0xBAu;
+        case 'H': return 0x6Cu;
+        case 'I': return 0x60u;
+        case 'J': return 0x78u;
+        case 'L': return 0x1Au;
+        case 'N': return 0x6Au;
+        case 'O': return 0xFAu;
+        case 'P': return 0xCEu;
+        case 'R': return 0x6Eu;
+        case 'S': return 0xBCu;
+        case 'T': return 0x8Au;
+        case 'U': return 0x7Au;
+        case 'Y': return 0x6Cu;
+        default: return 0x04u;
     }
 }
 
@@ -244,8 +298,10 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
     s_last_ms = now_ms;
 
     const zone_state_t *z  = &st->z[s_disp_zone];
+    const dry_cycle_state_t *cycle = &st->cycle[s_disp_zone];
     lcd_edit_mode_t     em = s_edit_mode[s_disp_zone];
-    bool running   = (z->target_c > 1.0f && z->ttl_remaining_s > 0u);
+    bool cycle_active = (cycle->phase != DRY_CYCLE_IDLE);
+    bool running   = (z->target_c > 1.0f && (z->ttl_remaining_s > 0u || cycle_active));
     bool blink_off = (em != LCD_EDIT_NONE) && (((now_ms / 300u) & 1u) != 0u);
 
     float disp_t_f = (em == LCD_EDIT_TEMP || em == LCD_EDIT_PRESET) ? s_preview_t[s_disp_zone] : z->temp_c;
@@ -253,8 +309,24 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
         disp_t_f = disp_t_f * 1.8f + 32.0f;
     }
     uint32_t temp     = clamp_u32(disp_t_f, 0u, 199u);
-    uint32_t rh       = clamp_u32(z->rh_pct, 5u, 99u);
-    uint32_t disp_sec = (em == LCD_EDIT_TIME || !running) ? s_preview_dur[s_disp_zone] : z->ttl_remaining_s;
+    float rh_value = z->rh_pct;
+    if (em == LCD_EDIT_RH_TARGET) {
+        rh_value = s_preview_rh_target[s_disp_zone];
+    } else if (cycle_active && cycle->phase == DRY_CYCLE_RH_FINISH) {
+        rh_value = z->rh_pct;
+    }
+    uint32_t rh = clamp_u32(rh_value, 0u, 99u);
+
+    uint32_t disp_sec = s_preview_dur[s_disp_zone];
+    if (em != LCD_EDIT_TIME && running) {
+        if (cycle->phase == DRY_CYCLE_RH_FINISH) {
+            disp_sec = cycle->rh_extension_remaining_s;
+        } else if (cycle_active) {
+            disp_sec = cycle->remaining_s;
+        } else {
+            disp_sec = z->ttl_remaining_s;
+        }
+    }
 
     memset(s_frame_buf, 0, sizeof(s_frame_buf));
 
@@ -264,8 +336,11 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
     }
 
     /* Vlhkost do bajtů [9..10] dle FUN_08005080 (bit 0 = ikona %) */
-    s_frame_buf[9]  = (uint8_t)(LCD_DIGITS[(rh / 10u) % 10u] | 0x01u);
-    s_frame_buf[10] = (uint8_t)(LCD_DIGITS[rh % 10u] | 0x01u);
+    if (!(em == LCD_EDIT_RH_TARGET && blink_off) &&
+        !(cycle_active && cycle->phase == DRY_CYCLE_RH_FINISH && ((now_ms / 500u) & 1u))) {
+        s_frame_buf[9]  = (uint8_t)(LCD_DIGITS[(rh / 10u) % 10u] | 0x01u);
+        s_frame_buf[10] = (uint8_t)(LCD_DIGITS[rh % 10u] | 0x01u);
+    }
 
     /* Teplota do bajtů [11..12] (při editaci teploty blikají číslice, ikona °C/°F svítí) */
     if (em == LCD_EDIT_TEMP && blink_off) {
@@ -287,7 +362,11 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
     }
 
     /* 7dílná animace topení (frame[8] bity 4..7 + frame[13] bity 7, 5, 4) */
-    if (z->ptc_on) {
+    bool show_heat = z->ptc_on;
+    if (cycle_active && cycle->phase == DRY_CYCLE_PREHEAT && ((now_ms / 300u) & 1u)) {
+        show_heat = false;
+    }
+    if (show_heat) {
         static uint8_t anim_step = 0u;
         anim_step = (uint8_t)((anim_step + 1u) % 8u);
         uint8_t bar = (uint8_t)((1u << anim_step) - 1u); /* 0..0x7F */
@@ -298,8 +377,18 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
     }
 
     /* Název filamentu do bajtů [14..19] (při editaci presetu bliká) */
-    if (em == LCD_EDIT_PRESET && blink_off) {
-        /* ponecháno 0x00 z memsetu */
+    if (cycle_active && cycle->phase == DRY_CYCLE_PREHEAT) {
+        memcpy(&s_frame_buf[14], LCD_PREHEAT_LABEL, sizeof(LCD_PREHEAT_LABEL));
+    } else if (em == LCD_EDIT_PRESET && !blink_off) {
+        for (uint8_t i = 0u; i < PRESET_LABEL_MAX; i++) {
+            s_frame_buf[14u + i] = lcd_encode_label_char(s_preview_label[s_disp_zone][i]);
+        }
+    } else if (em == LCD_EDIT_RH_FINISH) {
+        const uint8_t *label = s_preview_rh_finish[s_disp_zone]
+                               ? LCD_RH_ON_LABEL : LCD_RH_OFF_LABEL;
+        memcpy(&s_frame_buf[14], label, 6u);
+    } else if (em == LCD_EDIT_RH_TARGET) {
+        memcpy(&s_frame_buf[14], LCD_RH_SET_LABEL, sizeof(LCD_RH_SET_LABEL));
     } else if (running || em != LCD_EDIT_NONE) {
         float fil_t = running ? z->target_c : s_preview_t[s_disp_zone];
         uint8_t fidx = lcd_pick_filament(fil_t);

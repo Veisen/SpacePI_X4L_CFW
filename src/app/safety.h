@@ -7,27 +7,58 @@ typedef enum {
     FAULT_WATCHDOG,
     FAULT_TTL_EXPIRED,
     FAULT_OVERTEMP,
-    FAULT_SENSOR
+    FAULT_SENSOR,
+    FAULT_RH_TIMEOUT,
+    FAULT_PREHEAT_TIMEOUT,
+    FAULT_HEATER_NO_RISE,
+    FAULT_HEATER_STUCK_ON
 } fault_code_t;
+
+typedef enum {
+    DRY_CYCLE_IDLE = 0,
+    DRY_CYCLE_PREHEAT,
+    DRY_CYCLE_TIMED,
+    DRY_CYCLE_RH_FINISH
+} dry_cycle_phase_t;
 
 typedef struct {
     float target_c;
     float temp_c;
+    float raw_temp_c;
     float rh_pct;
     int16_t ntc_decic;         /* 0.1 °C nebo NTC_FAULT_RAW */
     bool ntc_fault;
     bool ntc_overtemp;
     bool sensor_ok;
+    bool aht_valid;
+    bool rh_valid;
     uint32_t ttl_remaining_s;
     bool ptc_on;
+    bool fan_requested;
     bool fan_on;
     fault_code_t fault;
 } zone_state_t;
 
 typedef struct {
+    dry_cycle_phase_t phase;
+    uint32_t duration_s;
+    uint32_t remaining_s;
+    uint32_t preheat_timeout_s;
+    uint32_t target_stable_s;
+    uint32_t rh_stable_s;
+    uint32_t rh_extension_remaining_s;
+    float rh_target_pct;
+    bool rh_finish_enabled;
+} dry_cycle_state_t;
+
+typedef struct {
     zone_state_t z[2];         /* [0] = L_Box, [1] = R_Box */
+    dry_cycle_state_t cycle[2];
     uint32_t boot_ms;
+    uint32_t now_ms;
     uint32_t last_ping_ms;
+    float sensor_temp_offset_c[2];
+    float sensor_rh_offset_pct[2];
     bool ntc_armed;
     bool link_ok;
 } dryer_state_t;
@@ -40,6 +71,11 @@ void safety_on_ping(dryer_state_t *st, uint32_t now_ms);
 void safety_set_high_temp(bool en);
 float safety_get_soft_max_c(void);
 bool safety_is_high_temp(void);
+bool safety_set_sensor_calibration(dryer_state_t *st, uint8_t ch,
+                                   float temp_offset_c, float rh_offset_pct);
+bool safety_start_cycle(dryer_state_t *st, uint8_t ch, float target_c,
+                        uint32_t duration_s, bool fan_on,
+                        bool rh_finish_enabled, float rh_target_pct);
 void safety_set_zone(dryer_state_t *st, uint8_t ch, float target_c, uint32_t ttl_s, bool fan_on, uint32_t now_ms);
 void safety_stop_zone(dryer_state_t *st, uint8_t ch, fault_code_t reason);
 void safety_stop_all(dryer_state_t *st, fault_code_t reason);

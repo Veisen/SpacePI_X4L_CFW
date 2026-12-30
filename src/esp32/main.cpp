@@ -7,11 +7,12 @@
 #include <ArduinoOTA.h>
 #include <PubSubClient.h>
 #include <Update.h>
+#include <math.h>
 
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.0.0";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.0";
 static bool        g_mcu_ver_checked = false;
 static bool        g_mcu_flashing    = false;
 static bool        g_hitemp_synced   = false;
@@ -37,6 +38,14 @@ static constexpr uint32_t WIFI_CONNECT_MS    = 15000;
 static constexpr uint32_t MQTT_PUB_MS        = 5000;
 static constexpr uint32_t TTL_REFRESH_STEP_S = 30;
 static constexpr uint32_t GD32_LEASE_TTL_S   = 120;
+static constexpr float    RH_FINISH_DEFAULT_PCT = 20.0f;
+static constexpr float    RH_FINISH_MIN_PCT     = 5.0f;
+static constexpr float    RH_FINISH_MAX_PCT     = 60.0f;
+static constexpr float    SENSOR_TEMP_CAL_LIMIT_C = 5.0f;
+static constexpr float    SENSOR_RH_CAL_LIMIT_PCT = 15.0f;
+static constexpr uint8_t  PRESET_MAX_COUNT = 12u;
+static constexpr uint8_t  PRESET_DEFAULT_COUNT = 4u;
+static constexpr size_t   PRESET_LABEL_MAX = 6u;
 
 struct DeviceConfig {
     String   wifi_ssid;
@@ -72,8 +81,17 @@ struct ZoneStat {
     float    rh_pct    = 0.0f;
     float    target_c  = 0.0f;
     uint32_t ttl_s     = 0;
+    uint32_t cycle_duration_s = 0;
+    uint32_t cycle_remaining_s = 0;
+    uint32_t rh_stable_s = 0;
+    uint32_t rh_extension_remaining_s = 0;
+    float    rh_target_pct = RH_FINISH_DEFAULT_PCT;
+    uint8_t  cycle_phase = 0;
     bool     ptc_on    = false;
     bool     fan_on    = false;
+    bool     rh_valid   = false;
+    bool     rh_finish_enabled = false;
+    bool     cycle_reporting = false;
     uint8_t  fault     = 0;
     int      ntc_decic = -32768;
 };
@@ -84,6 +102,9 @@ struct RunPlan {
     bool     fan_on       = true;
     uint32_t remaining_s  = 0;
     uint32_t last_push_ms = 0;
+    float    rh_target_pct = RH_FINISH_DEFAULT_PCT;
+    bool     rh_finish_enabled = false;
+    bool     gd32_managed = false;
 };
 
 struct AutoDry {
@@ -97,9 +118,27 @@ struct AutoDry {
     uint32_t cooldown_until_ms = 0;
 };
 
+struct SensorCalibration {
+    float temp_offset_c = 0.0f;
+    float rh_offset_pct = 0.0f;
+};
+
+struct PresetConfig {
+    char label[PRESET_LABEL_MAX + 1u] = {};
+    float target_c = 50.0f;
+    uint32_t duration_s = 14400u;
+    bool rh_finish_enabled = false;
+    float rh_target_pct = RH_FINISH_DEFAULT_PCT;
+};
+
 static ZoneStat g_z[2];
 static RunPlan  g_plan[2];
 static AutoDry  g_auto[2];
+static SensorCalibration g_sensor_cal[2];
+static PresetConfig g_presets[PRESET_MAX_COUNT];
+static uint8_t  g_preset_count = PRESET_DEFAULT_COUNT;
+static bool     g_sensor_cal_synced = false;
+static bool     g_preset_synced = false;
 static bool     g_link_ok    = false;
 static bool     g_has_stat   = false;
 static uint32_t g_last_rx_ms = 0;
@@ -110,12 +149,59 @@ static uint32_t g_last_1s_ms   = 0;
 static uint32_t g_last_mqtt_ms = 0;
 static uint32_t g_last_pub_ms  = 0;
 static bool     g_pub_dirty    = false;
+static bool     g_presets_dirty = true;
 
-static char   g_rx_line[180];
+static char   g_rx_line[256];
 static size_t g_rx_pos = 0;
+static bool sensor_cal_valid(float temp_offset_c, float rh_offset_pct);
+static bool preset_config_valid(const PresetConfig &preset);
 
 static float max_target_c() {
     return g_cfg.hi_temp ? 90.0f : 70.0f;
+}
+
+static void reset_presets_to_defaults() {
+    for (uint8_t i = 0u; i < PRESET_MAX_COUNT; i++) {
+        snprintf(g_presets[i].label, sizeof(g_presets[i].label), "P%u",
+                 (unsigned int)(i + 1u));
+        g_presets[i].target_c = 50.0f;
+        g_presets[i].duration_s = 14400u;
+        g_presets[i].rh_finish_enabled = false;
+        g_presets[i].rh_target_pct = RH_FINISH_DEFAULT_PCT;
+    }
+
+    strlcpy(g_presets[0].label, "PLA", sizeof(g_presets[0].label));
+    g_presets[0].target_c = 50.0f;
+    strlcpy(g_presets[1].label, "TPU", sizeof(g_presets[1].label));
+    g_presets[1].target_c = 60.0f;
+    g_presets[1].duration_s = 21600u;
+    strlcpy(g_presets[2].label, "PETG", sizeof(g_presets[2].label));
+    g_presets[2].target_c = 65.0f;
+    g_presets[2].duration_s = 21600u;
+    strlcpy(g_presets[3].label, "PC", sizeof(g_presets[3].label));
+    g_presets[3].target_c = 70.0f;
+    g_presets[3].duration_s = 28800u;
+    g_preset_count = PRESET_DEFAULT_COUNT;
+}
+
+static bool preset_label_valid(const char *label) {
+    size_t len = strlen(label);
+    if (len == 0u || len > PRESET_LABEL_MAX) return false;
+    for (size_t i = 0u; i < len; i++) {
+        char c = label[i];
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return false;
+    }
+    return true;
+}
+
+static bool preset_config_valid(const PresetConfig &preset) {
+    return preset_label_valid(preset.label) && isfinite(preset.target_c) &&
+           preset.target_c >= 35.0f && preset.target_c <= 90.0f &&
+           preset.duration_s >= 1800u && preset.duration_s <= 86400u &&
+           isfinite(preset.rh_target_pct) &&
+           (!preset.rh_finish_enabled ||
+            (preset.rh_target_pct >= RH_FINISH_MIN_PCT &&
+             preset.rh_target_pct <= RH_FINISH_MAX_PCT));
 }
 
 /* ==================== NVS KONFIGURACE ==================== */
@@ -186,6 +272,177 @@ static void load_auto_cfg() {
     prefs.end();
 }
 
+static bool save_sensor_cal_cfg() {
+    if (!prefs.begin("dryer_cal", false)) return false;
+    bool ok = true;
+    for (uint8_t i = 0; i < 2u; i++) {
+        char k[12];
+        snprintf(k, sizeof(k), "tc%u", i);
+        if (prefs.putFloat(k, g_sensor_cal[i].temp_offset_c) != sizeof(float)) ok = false;
+        snprintf(k, sizeof(k), "rh%u", i);
+        if (prefs.putFloat(k, g_sensor_cal[i].rh_offset_pct) != sizeof(float)) ok = false;
+    }
+    prefs.end();
+    return ok;
+}
+
+static void load_sensor_cal_cfg() {
+    if (!prefs.begin("dryer_cal", true)) {
+        Serial.println("[CAL] Could not open calibration storage; using zero offsets");
+        g_sensor_cal[0] = SensorCalibration{};
+        g_sensor_cal[1] = SensorCalibration{};
+        return;
+    }
+    for (uint8_t i = 0; i < 2u; i++) {
+        char k[12];
+        snprintf(k, sizeof(k), "tc%u", i);
+        g_sensor_cal[i].temp_offset_c = prefs.getFloat(k, 0.0f);
+        snprintf(k, sizeof(k), "rh%u", i);
+        g_sensor_cal[i].rh_offset_pct = prefs.getFloat(k, 0.0f);
+    }
+    prefs.end();
+    for (uint8_t i = 0u; i < 2u; i++) {
+        if (!sensor_cal_valid(g_sensor_cal[i].temp_offset_c,
+                              g_sensor_cal[i].rh_offset_pct)) {
+            Serial.printf("[CAL] Invalid saved calibration for zone %u; using zero offsets\n",
+                          (unsigned int)i);
+            g_sensor_cal[i] = SensorCalibration{};
+        }
+    }
+}
+
+static bool save_preset_cfg(uint8_t index, bool save_count) {
+    if (index >= PRESET_MAX_COUNT) return false;
+    if (!prefs.begin("dryer_presets", false)) return false;
+    char key[12];
+    bool ok = true;
+    snprintf(key, sizeof(key), "n%u", index);
+    if (prefs.putString(key, g_presets[index].label) == 0u) ok = false;
+    snprintf(key, sizeof(key), "t%u", index);
+    if (prefs.putFloat(key, g_presets[index].target_c) == 0u) ok = false;
+    snprintf(key, sizeof(key), "s%u", index);
+    if (prefs.putUInt(key, g_presets[index].duration_s) == 0u) ok = false;
+    snprintf(key, sizeof(key), "rh%u", index);
+    if (prefs.putBool(key, g_presets[index].rh_finish_enabled) == 0u) ok = false;
+    snprintf(key, sizeof(key), "rt%u", index);
+    if (prefs.putFloat(key, g_presets[index].rh_target_pct) == 0u) ok = false;
+    if (save_count && prefs.putUInt("count", g_preset_count) == 0u) ok = false;
+    prefs.end();
+    return ok;
+}
+
+static bool save_preset_count_cfg(uint8_t count) {
+    if (!prefs.begin("dryer_presets", false)) return false;
+    bool ok = prefs.putUInt("count", count) != 0u;
+    prefs.end();
+    return ok;
+}
+
+static void load_preset_cfg() {
+    reset_presets_to_defaults();
+    if (!prefs.begin("dryer_presets", true)) {
+        Serial.println("[PRESET] Could not open preset storage; using four defaults");
+        return;
+    }
+    uint32_t count = prefs.getUInt("count", PRESET_DEFAULT_COUNT);
+    if (count > 0u && count <= PRESET_MAX_COUNT) {
+        g_preset_count = (uint8_t)count;
+    } else {
+        Serial.println("[PRESET] Invalid saved count; using four defaults");
+    }
+
+    for (uint8_t i = 0u; i < PRESET_MAX_COUNT; i++) {
+        PresetConfig fallback = g_presets[i];
+        char key[12];
+        snprintf(key, sizeof(key), "n%u", i);
+        String label = prefs.getString(key, fallback.label);
+        strlcpy(g_presets[i].label, label.c_str(), sizeof(g_presets[i].label));
+        snprintf(key, sizeof(key), "t%u", i);
+        g_presets[i].target_c = prefs.getFloat(key, fallback.target_c);
+        snprintf(key, sizeof(key), "s%u", i);
+        g_presets[i].duration_s = prefs.getUInt(key, fallback.duration_s);
+        snprintf(key, sizeof(key), "rh%u", i);
+        g_presets[i].rh_finish_enabled = prefs.getBool(key, fallback.rh_finish_enabled);
+        snprintf(key, sizeof(key), "rt%u", i);
+        g_presets[i].rh_target_pct = prefs.getFloat(key, fallback.rh_target_pct);
+        if (!preset_config_valid(g_presets[i])) {
+            Serial.printf("[PRESET] Invalid saved profile %u; using its default\n",
+                          (unsigned int)(i + 1u));
+            g_presets[i] = fallback;
+        }
+    }
+    prefs.end();
+}
+
+static bool set_preset_config(uint8_t index, const char *label, float target_c,
+                              uint32_t duration_s, bool rh_finish_enabled,
+                              float rh_target_pct) {
+    if (index >= PRESET_MAX_COUNT || label == nullptr || !isfinite(target_c) ||
+        target_c < 35.0f || target_c > max_target_c() ||
+        duration_s < 1800u || duration_s > 86400u ||
+        !isfinite(rh_target_pct) ||
+        (rh_finish_enabled &&
+         (rh_target_pct < RH_FINISH_MIN_PCT || rh_target_pct > RH_FINISH_MAX_PCT))) {
+        return false;
+    }
+
+    size_t label_len = strlen(label);
+    if (label_len == 0u || label_len > PRESET_LABEL_MAX) return false;
+    PresetConfig updated = g_presets[index];
+    memset(updated.label, 0, sizeof(updated.label));
+    for (size_t i = 0u; i < label_len; i++) {
+        char c = label[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return false;
+        updated.label[i] = c;
+    }
+    updated.target_c = roundf(target_c * 10.0f) * 0.1f;
+    updated.duration_s = duration_s;
+    updated.rh_finish_enabled = rh_finish_enabled;
+    updated.rh_target_pct = roundf(rh_target_pct * 10.0f) * 0.1f;
+
+    PresetConfig previous = g_presets[index];
+    uint8_t previous_count = g_preset_count;
+    g_presets[index] = updated;
+    if (index >= g_preset_count) g_preset_count = (uint8_t)(index + 1u);
+    if (!save_preset_cfg(index, index >= previous_count)) {
+        g_presets[index] = previous;
+        g_preset_count = previous_count;
+        return false;
+    }
+    g_preset_synced = false;
+    g_presets_dirty = true;
+    g_pub_dirty = true;
+    return true;
+}
+
+static bool set_preset_count(uint8_t count) {
+    if (count == 0u || count > PRESET_MAX_COUNT) return false;
+    uint8_t previous = g_preset_count;
+    g_preset_count = count;
+    if (!save_preset_count_cfg(count)) {
+        g_preset_count = previous;
+        return false;
+    }
+    g_preset_synced = false;
+    g_presets_dirty = true;
+    g_pub_dirty = true;
+    return true;
+}
+
+static bool parse_uint_text(const char *text, uint32_t *value) {
+    if (text == nullptr || *text == '\0') return false;
+    uint32_t parsed = 0u;
+    for (const char *p = text; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') return false;
+        uint32_t digit = (uint32_t)(*p - '0');
+        if (parsed > (UINT32_MAX - digit) / 10u) return false;
+        parsed = parsed * 10u + digit;
+    }
+    *value = parsed;
+    return true;
+}
+
 /* ==================== WI-FI / AP WIZARD ==================== */
 static void start_setup_ap() {
     if (g_ap_active) return;
@@ -233,7 +490,7 @@ static void apply_mqtt_settings() {
     if (g_cfg.mqtt_host.length() == 0) return;
 
     mqtt.setServer(g_cfg.mqtt_host.c_str(), g_cfg.mqtt_port);
-    mqtt.setBufferSize(960);
+    mqtt.setBufferSize(2048);
     g_mqtt_configured = true;
     g_last_mqtt_ms = 0;
 }
@@ -267,7 +524,20 @@ static const char *fault_to_str(uint8_t f) {
         case 2: return "TTL_EXPIRED";
         case 3: return "OVERTEMP";
         case 4: return "SENSOR";
+        case 5: return "RH_TIMEOUT";
+        case 6: return "PREHEAT_TIMEOUT";
+        case 7: return "HEATER_NO_RISE";
+        case 8: return "HEATER_STUCK_ON";
         default: return "UNKNOWN";
+    }
+}
+
+static const char *cycle_phase_to_str(uint8_t phase) {
+    switch (phase) {
+        case 1: return "PREHEAT";
+        case 2: return "DRYING";
+        case 3: return "RH_FINISH";
+        default: return "IDLE";
     }
 }
 
@@ -278,6 +548,61 @@ static bool gd32_is_online(uint32_t now_ms) {
 static void gd32_send(const char *cmd) {
     DryerSerial.print(cmd);
     DryerSerial.print('\n');
+}
+
+static bool sensor_cal_valid(float temp_offset_c, float rh_offset_pct) {
+    return isfinite(temp_offset_c) && isfinite(rh_offset_pct) &&
+           temp_offset_c >= -SENSOR_TEMP_CAL_LIMIT_C &&
+           temp_offset_c <= SENSOR_TEMP_CAL_LIMIT_C &&
+           rh_offset_pct >= -SENSOR_RH_CAL_LIMIT_PCT &&
+           rh_offset_pct <= SENSOR_RH_CAL_LIMIT_PCT;
+}
+
+static void gd32_set_sensor_calibration(uint8_t ch) {
+    if (ch >= 2u) return;
+    char cmd[48];
+    snprintf(cmd, sizeof(cmd), "CALZ %u %.1f %.1f",
+             (unsigned int)ch, g_sensor_cal[ch].temp_offset_c,
+             g_sensor_cal[ch].rh_offset_pct);
+    gd32_send(cmd);
+}
+
+static void sync_sensor_calibration() {
+    gd32_set_sensor_calibration(0u);
+    gd32_set_sensor_calibration(1u);
+    g_sensor_cal_synced = true;
+}
+
+static void sync_presets_to_gd32() {
+    char cmd[80];
+    for (uint8_t i = 0u; i < g_preset_count; i++) {
+        const PresetConfig &preset = g_presets[i];
+        snprintf(cmd, sizeof(cmd), "PSET %u %s %.1f %lu %u %.1f",
+                 (unsigned int)i, preset.label, preset.target_c,
+                 (unsigned long)preset.duration_s,
+                 preset.rh_finish_enabled ? 1u : 0u, preset.rh_target_pct);
+        gd32_send(cmd);
+    }
+    snprintf(cmd, sizeof(cmd), "PCNT %u", (unsigned int)g_preset_count);
+    gd32_send(cmd);
+    g_preset_synced = true;
+}
+
+static bool set_sensor_calibration(uint8_t ch, float temp_offset_c,
+                                   float rh_offset_pct) {
+    if (ch >= 2u || !sensor_cal_valid(temp_offset_c, rh_offset_pct)) return false;
+    temp_offset_c = roundf(temp_offset_c * 10.0f) * 0.1f;
+    rh_offset_pct = roundf(rh_offset_pct * 10.0f) * 0.1f;
+    SensorCalibration previous = g_sensor_cal[ch];
+    g_sensor_cal[ch].temp_offset_c = temp_offset_c;
+    g_sensor_cal[ch].rh_offset_pct = rh_offset_pct;
+    if (!save_sensor_cal_cfg()) {
+        g_sensor_cal[ch] = previous;
+        return false;
+    }
+    g_sensor_cal_synced = false;
+    g_pub_dirty = true;
+    return true;
 }
 
 static void gd32_sync_hitemp() {
@@ -292,11 +617,21 @@ static void gd32_push_zone(uint8_t ch, float target_c, uint32_t ttl_s, bool fan_
     gd32_send(cmd);
 }
 
+static void gd32_start_cycle(uint8_t ch, float target_c, uint32_t duration_s,
+                             bool fan_on, bool rh_finish_enabled, float rh_target_pct) {
+    char cmd[96];
+    snprintf(cmd, sizeof(cmd), "RUNZ %u %.1f %lu %u %u %.1f",
+             (unsigned int)ch, target_c, (unsigned long)duration_s,
+             fan_on ? 1u : 0u, rh_finish_enabled ? 1u : 0u, rh_target_pct);
+    gd32_send(cmd);
+}
+
 static void stop_zone(uint8_t ch, bool keep_auto = false) {
     if (ch >= 2u) return;
     g_plan[ch].active      = false;
     g_plan[ch].target_c    = 0.0f;
     g_plan[ch].remaining_s = 0;
+    g_plan[ch].gd32_managed = false;
     g_auto[ch].running     = false;
     if (!keep_auto && g_auto[ch].enabled) {
         g_auto[ch].enabled = false;
@@ -314,6 +649,7 @@ static void stop_all() {
         g_plan[ch].active      = false;
         g_plan[ch].target_c    = 0.0f;
         g_plan[ch].remaining_s = 0;
+        g_plan[ch].gd32_managed = false;
         g_auto[ch].running     = false;
         if (g_auto[ch].enabled) {
             g_auto[ch].enabled = false;
@@ -325,8 +661,19 @@ static void stop_all() {
     g_pub_dirty = true;
 }
 
-static void start_zone(uint8_t ch, float target_c, uint32_t duration_s, bool fan_on) {
+static void start_zone(uint8_t ch, float target_c, uint32_t duration_s, bool fan_on,
+                       bool rh_finish_enabled, float rh_target_pct) {
     if (ch >= 2u) return;
+    if (!isfinite(target_c)) {
+        Serial.println("[CMD] Rejected non-finite target");
+        return;
+    }
+    if (rh_finish_enabled &&
+        (!isfinite(rh_target_pct) || rh_target_pct < RH_FINISH_MIN_PCT ||
+         rh_target_pct > RH_FINISH_MAX_PCT)) {
+        Serial.println("[CMD] Rejected invalid RH finish target");
+        return;
+    }
     if (target_c < 0.0f) target_c = 0.0f;
     float max_t = max_target_c();
     if (target_c > max_t) target_c = max_t;
@@ -340,9 +687,12 @@ static void start_zone(uint8_t ch, float target_c, uint32_t duration_s, bool fan
     g_plan[ch].fan_on       = fan_on;
     g_plan[ch].remaining_s  = duration_s;
     g_plan[ch].last_push_ms = millis();
+    g_plan[ch].rh_finish_enabled = rh_finish_enabled;
+    g_plan[ch].rh_target_pct = rh_target_pct;
+    g_plan[ch].gd32_managed = true;
 
-    uint32_t lease = (duration_s > GD32_LEASE_TTL_S) ? GD32_LEASE_TTL_S : duration_s;
-    gd32_push_zone(ch, g_plan[ch].target_c, lease, g_plan[ch].fan_on);
+    gd32_start_cycle(ch, g_plan[ch].target_c, duration_s, g_plan[ch].fan_on,
+                     rh_finish_enabled, rh_target_pct);
     g_pub_dirty = true;
 }
 
@@ -356,7 +706,9 @@ static void auto_dry_tick(uint32_t now_ms) {
             continue;
         }
 
-        if (g_z[ch].fault == 3 || g_z[ch].fault == 4) {
+        if (g_z[ch].fault == 3 || g_z[ch].fault == 4 ||
+            g_z[ch].fault == 5 || g_z[ch].fault == 6 ||
+            g_z[ch].fault == 7 || g_z[ch].fault == 8) {
             a.enabled = false;
             a.running = false;
             save_auto_cfg();
@@ -391,7 +743,8 @@ static void auto_dry_tick(uint32_t now_ms) {
                 a.high_since_ms = 0;
                 a.running       = true;
                 a.started_ms    = now_ms;
-                start_zone(ch, a.target_c, a.max_mins * 60u, true);
+                start_zone(ch, a.target_c, a.max_mins * 60u, true,
+                           false, RH_FINISH_DEFAULT_PCT);
             }
         } else {
             a.high_since_ms = 0;
@@ -418,9 +771,13 @@ static size_t build_status_json(char *buf, size_t len) {
         "\"zones\":["
         "{\"id\":0,\"name\":\"L\",\"active\":%s,\"temp_c\":%.1f,\"rh_pct\":%.1f,\"target_c\":%.1f,"
         "\"remaining_s\":%lu,\"gd32_ttl_s\":%lu,\"ptc\":%s,\"fan\":%s,\"fault\":%u,\"fault_str\":\"%s\",\"ntc_c\":%s,"
+        "\"phase\":\"%s\",\"rh_finish\":%s,\"rh_target\":%.1f,\"rh_valid\":%s,\"rh_stable_s\":%lu,"
+        "\"temp_cal_offset_c\":%.1f,\"rh_cal_offset_pct\":%.1f,"
         "\"auto\":%s,\"auto_rh\":%.0f,\"auto_t\":%.0f},"
         "{\"id\":1,\"name\":\"R\",\"active\":%s,\"temp_c\":%.1f,\"rh_pct\":%.1f,\"target_c\":%.1f,"
         "\"remaining_s\":%lu,\"gd32_ttl_s\":%lu,\"ptc\":%s,\"fan\":%s,\"fault\":%u,\"fault_str\":\"%s\",\"ntc_c\":%s,"
+        "\"phase\":\"%s\",\"rh_finish\":%s,\"rh_target\":%.1f,\"rh_valid\":%s,\"rh_stable_s\":%lu,"
+        "\"temp_cal_offset_c\":%.1f,\"rh_cal_offset_pct\":%.1f,"
         "\"auto\":%s,\"auto_rh\":%.0f,\"auto_t\":%.0f}"
         "]}",
         online ? "true" : "false", g_link_ok ? "true" : "false",
@@ -430,22 +787,64 @@ static size_t build_status_json(char *buf, size_t len) {
         (unsigned long)g_plan[0].remaining_s, (unsigned long)g_z[0].ttl_s,
         g_z[0].ptc_on ? "true" : "false", g_z[0].fan_on ? "true" : "false",
         (unsigned int)g_z[0].fault, fault_to_str(g_z[0].fault), ntc[0],
+        cycle_phase_to_str(g_z[0].cycle_phase), g_z[0].rh_finish_enabled ? "true" : "false",
+        g_z[0].rh_target_pct, g_z[0].rh_valid ? "true" : "false",
+        (unsigned long)g_z[0].rh_stable_s,
+        g_sensor_cal[0].temp_offset_c, g_sensor_cal[0].rh_offset_pct,
         g_auto[0].enabled ? "true" : "false", g_auto[0].rh_start, g_auto[0].target_c,
         g_plan[1].active ? "true" : "false", g_z[1].temp_c, g_z[1].rh_pct, g_z[1].target_c,
         (unsigned long)g_plan[1].remaining_s, (unsigned long)g_z[1].ttl_s,
         g_z[1].ptc_on ? "true" : "false", g_z[1].fan_on ? "true" : "false",
         (unsigned int)g_z[1].fault, fault_to_str(g_z[1].fault), ntc[1],
+        cycle_phase_to_str(g_z[1].cycle_phase), g_z[1].rh_finish_enabled ? "true" : "false",
+        g_z[1].rh_target_pct, g_z[1].rh_valid ? "true" : "false",
+        (unsigned long)g_z[1].rh_stable_s,
+        g_sensor_cal[1].temp_offset_c, g_sensor_cal[1].rh_offset_pct,
         g_auto[1].enabled ? "true" : "false", g_auto[1].rh_start, g_auto[1].target_c);
+}
+
+static bool build_presets_json(char *buf, size_t len) {
+    int n = snprintf(buf, len, "{\"count\":%u,\"presets\":[",
+                     (unsigned int)g_preset_count);
+    if (n < 0 || (size_t)n >= len) return false;
+    size_t used = (size_t)n;
+
+    for (uint8_t i = 0u; i < g_preset_count; i++) {
+        const PresetConfig &preset = g_presets[i];
+        n = snprintf(buf + used, len - used,
+                     "%s{\"slot\":%u,\"label\":\"%s\",\"target_c\":%.1f,"
+                     "\"minutes\":%lu,\"rh_finish\":%s,\"rh_target\":%.1f}",
+                     i == 0u ? "" : ",", (unsigned int)i, preset.label,
+                     preset.target_c, (unsigned long)(preset.duration_s / 60u),
+                     preset.rh_finish_enabled ? "true" : "false",
+                     preset.rh_target_pct);
+        if (n < 0 || (size_t)n >= len - used) return false;
+        used += (size_t)n;
+    }
+
+    n = snprintf(buf + used, len - used, "]}");
+    return n >= 0 && (size_t)n < len - used;
 }
 
 /* ==================== UART PARSER & TLAČÍTKA ==================== */
 static void handle_gd32_btn(const char *line) {
     unsigned int ch = 0;
+    unsigned int rh_finish = 0;
     float temp_c = 0.0f;
+    float rh_target = RH_FINISH_DEFAULT_PCT;
     unsigned long dur_s = 0;
 
-    if (sscanf(line, "BTN APPLY %u %f %lu", &ch, &temp_c, &dur_s) == 3 && ch < 2u) {
-        start_zone((uint8_t)ch, temp_c, (uint32_t)dur_s, true);
+    int parsed = sscanf(line, "BTN APPLY %u %f %lu %u %f",
+                        &ch, &temp_c, &dur_s, &rh_finish, &rh_target);
+    if (parsed == 5 && ch < 2u) {
+        start_zone((uint8_t)ch, temp_c, (uint32_t)dur_s, true,
+                   rh_finish != 0u, rh_target);
+        return;
+    }
+
+    if (parsed == 3 && ch < 2u) {
+        start_zone((uint8_t)ch, temp_c, (uint32_t)dur_s, true,
+                   false, RH_FINISH_DEFAULT_PCT);
         return;
     }
 
@@ -479,17 +878,37 @@ static void handle_gd32_line(const char *line, uint32_t now_ms) {
 
     if (strncmp(line, "STAT ", 5) == 0) {
         float t[2], rh[2], tgt[2];
-        unsigned long ttl[2];
+        float rh_target[2] = { RH_FINISH_DEFAULT_PCT, RH_FINISH_DEFAULT_PCT };
+        unsigned long ttl[2], cycle_duration[2], cycle_remaining[2];
+        unsigned long rh_stable[2], rh_extension[2];
         unsigned int ptc[2], fan[2], flt[2], lnk = 0;
+        unsigned int phase[2] = { 0u, 0u }, rh_finish[2] = { 0u, 0u };
+        unsigned int rh_valid[2] = { 0u, 0u };
         int ntc[2];
 
         int n = sscanf(
             line,
-            "STAT L=%f,%f,%f,%lu,%u,%u,%u,%d R=%f,%f,%f,%lu,%u,%u,%u,%d LINK=%u",
+            "STAT L=%f,%f,%f,%lu,%u,%u,%u,%d R=%f,%f,%f,%lu,%u,%u,%u,%d LINK=%u "
+            "C0=%u,%lu,%lu,%u,%f,%u,%lu,%lu C1=%u,%lu,%lu,%u,%f,%u,%lu,%lu",
             &t[0], &rh[0], &tgt[0], &ttl[0], &ptc[0], &fan[0], &flt[0], &ntc[0],
             &t[1], &rh[1], &tgt[1], &ttl[1], &ptc[1], &fan[1], &flt[1], &ntc[1],
-            &lnk);
-        if (n == 17) {
+            &lnk,
+            &phase[0], &cycle_duration[0], &cycle_remaining[0],
+            &rh_finish[0], &rh_target[0], &rh_valid[0],
+            &rh_stable[0], &rh_extension[0],
+            &phase[1], &cycle_duration[1], &cycle_remaining[1],
+            &rh_finish[1], &rh_target[1], &rh_valid[1],
+            &rh_stable[1], &rh_extension[1]);
+        bool modern_status = (n == 33);
+        if (!modern_status) {
+            n = sscanf(
+                line,
+                "STAT L=%f,%f,%f,%lu,%u,%u,%u,%d R=%f,%f,%f,%lu,%u,%u,%u,%d LINK=%u",
+                &t[0], &rh[0], &tgt[0], &ttl[0], &ptc[0], &fan[0], &flt[0], &ntc[0],
+                &t[1], &rh[1], &tgt[1], &ttl[1], &ptc[1], &fan[1], &flt[1], &ntc[1],
+                &lnk);
+        }
+        if (n == 17 || modern_status) {
             bool was_online = gd32_is_online(now_ms);
             for (uint8_t i = 0; i < 2u; i++) {
                 g_z[i].temp_c    = t[i];
@@ -501,7 +920,46 @@ static void handle_gd32_line(const char *line, uint32_t now_ms) {
                 g_z[i].fault     = (uint8_t)flt[i];
                 g_z[i].ntc_decic = ntc[i];
 
-                if (g_plan[i].active && (g_z[i].fault == 3 || g_z[i].fault == 4)) {
+                if (modern_status) {
+                    bool was_active = g_plan[i].active;
+                    g_z[i].cycle_reporting = true;
+                    g_z[i].cycle_phase = (uint8_t)phase[i];
+                    g_z[i].cycle_duration_s = (uint32_t)cycle_duration[i];
+                    g_z[i].cycle_remaining_s = (uint32_t)cycle_remaining[i];
+                    g_z[i].rh_finish_enabled = (rh_finish[i] != 0u);
+                    g_z[i].rh_target_pct = rh_target[i];
+                    g_z[i].rh_valid = (rh_valid[i] != 0u);
+                    g_z[i].rh_stable_s = (uint32_t)rh_stable[i];
+                    g_z[i].rh_extension_remaining_s = (uint32_t)rh_extension[i];
+                    g_plan[i].gd32_managed = true;
+                    g_plan[i].active = (phase[i] != 0u);
+                    if (g_plan[i].active) {
+                        g_plan[i].target_c = tgt[i];
+                        g_plan[i].fan_on = (fan[i] != 0u);
+                        g_plan[i].rh_finish_enabled = g_z[i].rh_finish_enabled;
+                        g_plan[i].rh_target_pct = rh_target[i];
+                        if (phase[i] == 1u) {
+                            g_plan[i].remaining_s = (uint32_t)cycle_duration[i];
+                        } else if (phase[i] == 2u) {
+                            g_plan[i].remaining_s = (uint32_t)cycle_remaining[i];
+                        } else {
+                            g_plan[i].remaining_s = (uint32_t)rh_extension[i];
+                        }
+                        if (!was_active) g_plan[i].last_push_ms = now_ms;
+                    } else {
+                        g_plan[i].remaining_s = 0u;
+                    }
+                } else {
+                    g_z[i].cycle_reporting = false;
+                    g_z[i].cycle_phase = 0u;
+                    g_z[i].rh_valid = false;
+                    g_plan[i].gd32_managed = false;
+                }
+
+                if (g_plan[i].active &&
+                    (g_z[i].fault == 3 || g_z[i].fault == 4 ||
+                     g_z[i].fault == 5 || g_z[i].fault == 6 ||
+                     g_z[i].fault == 7 || g_z[i].fault == 8)) {
                     g_plan[i].active      = false;
                     g_plan[i].target_c    = 0.0f;
                     g_plan[i].remaining_s = 0;
@@ -613,8 +1071,12 @@ static void poll_gd32_uart(uint32_t now_ms) {
 
 /* ==================== MQTT ==================== */
 static void mqtt_on_message(char *topic, byte *payload, unsigned int length) {
+    if (length >= 64u) {
+        Serial.println("[MQTT] Rejected oversized command payload");
+        return;
+    }
     char msg[64];
-    size_t n = (length < sizeof(msg) - 1) ? length : (sizeof(msg) - 1);
+    size_t n = length;
     memcpy(msg, payload, n);
     msg[n] = '\0';
 
@@ -622,6 +1084,54 @@ static void mqtt_on_message(char *topic, byte *payload, unsigned int length) {
     if (strcmp(topic, (base + "/stop").c_str()) == 0) {
         stop_all();
         return;
+    }
+
+    String preset_count_topic = base + "/preset/count/set";
+    if (strcmp(topic, preset_count_topic.c_str()) == 0) {
+        uint32_t count = 0u;
+        if (parse_uint_text(msg, &count) && count <= PRESET_MAX_COUNT &&
+            set_preset_count((uint8_t)count)) {
+            return;
+        }
+        Serial.println("[MQTT] Rejected invalid preset count");
+        return;
+    }
+
+    for (uint8_t index = 0u; index < PRESET_MAX_COUNT; index++) {
+        String preset_topic = base + "/preset/" + String(index) + "/set";
+        if (strcmp(topic, preset_topic.c_str()) != 0) continue;
+
+        char label[PRESET_LABEL_MAX + 1u] = { 0 };
+        float target = 0.0f, rh_target = RH_FINISH_DEFAULT_PCT;
+        unsigned int minutes = 0u, rh_finish = 0u;
+        int consumed = 0;
+        if (sscanf(msg, "%6[^,],%f,%u,%u,%f%n",
+                   label, &target, &minutes, &rh_finish, &rh_target, &consumed) == 5 &&
+            msg[consumed] == '\0' && minutes >= 30u && minutes <= 1440u &&
+            rh_finish <= 1u &&
+            set_preset_config(index, label, target, minutes * 60u,
+                              rh_finish != 0u, rh_target)) {
+            return;
+        }
+        Serial.println("[MQTT] Rejected invalid preset");
+        return;
+    }
+
+    for (uint8_t ch = 0u; ch < 2u; ch++) {
+        String calibration_topic = base + (ch == 0u ? "/L/cal/set" : "/R/cal/set");
+        if (strcmp(topic, calibration_topic.c_str()) == 0) {
+            float temp_offset = 0.0f, rh_offset = 0.0f;
+            int consumed = 0;
+            if (sscanf(msg, "%f,%f%n", &temp_offset, &rh_offset, &consumed) == 2 &&
+                msg[consumed] == '\0' &&
+                sensor_cal_valid(temp_offset, rh_offset)) {
+                if (set_sensor_calibration(ch, temp_offset, rh_offset)) return;
+                Serial.println("[MQTT] Could not persist sensor calibration");
+                return;
+            }
+            Serial.println("[MQTT] Rejected invalid sensor calibration");
+            return;
+        }
     }
 
     int ch = -1;
@@ -637,7 +1147,12 @@ static void mqtt_on_message(char *topic, byte *payload, unsigned int length) {
     float target = 0.0f;
     unsigned int mins = 240, fan = 1;
     if (sscanf(msg, "%f,%u,%u", &target, &mins, &fan) >= 1) {
-        start_zone((uint8_t)ch, target, (uint32_t)mins * 60u, fan != 0u);
+        if (!isfinite(target)) {
+            Serial.println("[MQTT] Rejected non-finite target");
+            return;
+        }
+        start_zone((uint8_t)ch, target, (uint32_t)mins * 60u,
+                   fan != 0u, false, RH_FINISH_DEFAULT_PCT);
     }
 }
 
@@ -657,8 +1172,16 @@ static void mqtt_tick(uint32_t now_ms) {
             mqtt.publish(avail.c_str(), "online", true);
             mqtt.subscribe((g_cfg.mqtt_base + "/L/set").c_str());
             mqtt.subscribe((g_cfg.mqtt_base + "/R/set").c_str());
+            mqtt.subscribe((g_cfg.mqtt_base + "/L/cal/set").c_str());
+            mqtt.subscribe((g_cfg.mqtt_base + "/R/cal/set").c_str());
+            mqtt.subscribe((g_cfg.mqtt_base + "/preset/count/set").c_str());
+            for (uint8_t i = 0u; i < PRESET_MAX_COUNT; i++) {
+                String topic = g_cfg.mqtt_base + "/preset/" + String(i) + "/set";
+                mqtt.subscribe(topic.c_str());
+            }
             mqtt.subscribe((g_cfg.mqtt_base + "/stop").c_str());
             g_pub_dirty = true;
+            g_presets_dirty = true;
         }
         return;
     }
@@ -668,10 +1191,20 @@ static void mqtt_tick(uint32_t now_ms) {
     if (g_pub_dirty || (now_ms - g_last_pub_ms) >= MQTT_PUB_MS) {
         g_last_pub_ms = now_ms;
         g_pub_dirty   = false;
-        char body[920];
+        char body[1280];
         build_status_json(body, sizeof(body));
         String topic = g_cfg.mqtt_base + "/status";
         mqtt.publish(topic.c_str(), body, true);
+    }
+    if (g_presets_dirty) {
+        char body[1536];
+        if (build_presets_json(body, sizeof(body))) {
+            String topic = g_cfg.mqtt_base + "/presets";
+            if (mqtt.publish(topic.c_str(), body, true)) g_presets_dirty = false;
+        } else {
+            Serial.println("[MQTT] Preset status JSON exceeded buffer");
+            g_presets_dirty = false;
+        }
     }
 }
 
@@ -686,8 +1219,18 @@ static String html_escape(const String &s) {
 }
 
 static void send_status_json() {
-    char body[920];
+    char body[1280];
     build_status_json(body, sizeof(body));
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    server.send(200, "application/json", body);
+}
+
+static void send_presets_json() {
+    char body[1536];
+    if (!build_presets_json(body, sizeof(body))) {
+        server.send(500, "application/json", "{\"error\":\"preset data too large\"}");
+        return;
+    }
     server.sendHeader("Access-Control-Allow-Origin", "*");
     server.send(200, "application/json", body);
 }
@@ -698,6 +1241,18 @@ static void handle_api_set() {
         return;
     }
     float target = server.arg("target").toFloat();
+    if (!isfinite(target)) {
+        server.send(400, "application/json", "{\"error\":\"target must be finite\"}");
+        return;
+    }
+    bool rh_finish = server.hasArg("rh_finish") && (server.arg("rh_finish").toInt() != 0);
+    float rh_target = server.hasArg("rh_target")
+                      ? server.arg("rh_target").toFloat() : RH_FINISH_DEFAULT_PCT;
+    if (!isfinite(rh_target) ||
+        (rh_finish && (rh_target < RH_FINISH_MIN_PCT || rh_target > RH_FINISH_MAX_PCT))) {
+        server.send(400, "application/json", "{\"error\":\"invalid RH finish target\"}");
+        return;
+    }
     uint32_t duration_s = 4u * 3600u;
     if (server.hasArg("seconds"))      duration_s = (uint32_t)server.arg("seconds").toInt();
     else if (server.hasArg("minutes")) duration_s = (uint32_t)server.arg("minutes").toInt() * 60u;
@@ -705,14 +1260,110 @@ static void handle_api_set() {
 
     if (server.hasArg("zone")) {
         String z = server.arg("zone");
-        if (z == "0" || z.equalsIgnoreCase("L"))      start_zone(0, target, duration_s, fan);
-        else if (z == "1" || z.equalsIgnoreCase("R")) start_zone(1, target, duration_s, fan);
-        else { start_zone(0, target, duration_s, fan); start_zone(1, target, duration_s, fan); }
+        if (z == "0" || z.equalsIgnoreCase("L"))      start_zone(0, target, duration_s, fan, rh_finish, rh_target);
+        else if (z == "1" || z.equalsIgnoreCase("R")) start_zone(1, target, duration_s, fan, rh_finish, rh_target);
+        else {
+            start_zone(0, target, duration_s, fan, rh_finish, rh_target);
+            start_zone(1, target, duration_s, fan, rh_finish, rh_target);
+        }
     } else {
-        start_zone(0, target, duration_s, fan);
-        start_zone(1, target, duration_s, fan);
+        start_zone(0, target, duration_s, fan, rh_finish, rh_target);
+        start_zone(1, target, duration_s, fan, rh_finish, rh_target);
     }
     send_status_json();
+}
+
+static bool parse_finite_float_arg(const char *name, float *value) {
+    if (!server.hasArg(name)) return false;
+    String arg = server.arg(name);
+    char *end = nullptr;
+    float parsed = strtof(arg.c_str(), &end);
+    if (end == arg.c_str() || *end != '\0' || !isfinite(parsed)) return false;
+    *value = parsed;
+    return true;
+}
+
+static bool parse_uint_arg(const char *name, uint32_t *value) {
+    if (!server.hasArg(name)) return false;
+    String arg = server.arg(name);
+    return parse_uint_text(arg.c_str(), value);
+}
+
+static void handle_api_calibration() {
+    if (!server.hasArg("zone")) {
+        server.send(400, "application/json", "{\"error\":\"missing zone\"}");
+        return;
+    }
+
+    String zone = server.arg("zone");
+    int ch = (zone == "0" || zone.equalsIgnoreCase("L")) ? 0
+             : (zone == "1" || zone.equalsIgnoreCase("R")) ? 1 : -1;
+    float temp_offset = 0.0f, rh_offset = 0.0f;
+    if (ch < 0 || !parse_finite_float_arg("temp_offset", &temp_offset) ||
+        !parse_finite_float_arg("rh_offset", &rh_offset)) {
+        server.send(400, "application/json", "{\"error\":\"invalid calibration arguments\"}");
+        return;
+    }
+    if (!sensor_cal_valid(temp_offset, rh_offset)) {
+        server.send(400, "application/json", "{\"error\":\"calibration out of range\"}");
+        return;
+    }
+    if (!set_sensor_calibration((uint8_t)ch, temp_offset, rh_offset)) {
+        server.send(500, "application/json", "{\"error\":\"could not persist calibration\"}");
+        return;
+    }
+    send_status_json();
+}
+
+static void handle_api_preset() {
+    uint32_t slot = 0u, minutes = 0u, rh_finish = 0u;
+    float target = 0.0f, rh_target = RH_FINISH_DEFAULT_PCT;
+    if (!parse_uint_arg("slot", &slot) || slot >= PRESET_MAX_COUNT ||
+        !server.hasArg("label") || !parse_finite_float_arg("target", &target) ||
+        !parse_uint_arg("minutes", &minutes) ||
+        !parse_uint_arg("rh_finish", &rh_finish)) {
+        server.send(400, "application/json", "{\"error\":\"invalid preset arguments\"}");
+        return;
+    }
+
+    if (rh_finish > 1u) {
+        server.send(400, "application/json", "{\"error\":\"invalid preset duration or RH flag\"}");
+        return;
+    }
+    if (server.hasArg("rh_target") &&
+        !parse_finite_float_arg("rh_target", &rh_target)) {
+        server.send(400, "application/json", "{\"error\":\"invalid RH target\"}");
+        return;
+    }
+    String label = server.arg("label");
+    label.toUpperCase();
+    if (!preset_label_valid(label.c_str()) || target < 35.0f ||
+        target > max_target_c() || minutes < 30u || minutes > 1440u ||
+        (rh_finish != 0u &&
+         (rh_target < RH_FINISH_MIN_PCT || rh_target > RH_FINISH_MAX_PCT))) {
+        server.send(400, "application/json", "{\"error\":\"preset values out of range\"}");
+        return;
+    }
+    if (!set_preset_config((uint8_t)slot, label.c_str(), target, minutes * 60u,
+                           rh_finish != 0u, rh_target)) {
+        server.send(500, "application/json", "{\"error\":\"could not persist preset\"}");
+        return;
+    }
+    send_presets_json();
+}
+
+static void handle_api_preset_count() {
+    uint32_t count = 0u;
+    if (!parse_uint_arg("count", &count) || count == 0u ||
+        count > PRESET_MAX_COUNT) {
+        server.send(400, "application/json", "{\"error\":\"preset count must be 1..12\"}");
+        return;
+    }
+    if (!set_preset_count((uint8_t)count)) {
+        server.send(500, "application/json", "{\"error\":\"could not persist preset count\"}");
+        return;
+    }
+    send_presets_json();
 }
 
 static void handle_api_stop() {
@@ -746,6 +1397,10 @@ static void handle_api_auto() {
     float    rh     = server.hasArg("rh")      ? server.arg("rh").toFloat()            : 25.0f;
     float    target = server.hasArg("target")  ? server.arg("target").toFloat()        : 60.0f;
     uint32_t max_m  = server.hasArg("minutes") ? (uint32_t)server.arg("minutes").toInt() : 180u;
+    if (!isfinite(rh) || !isfinite(target)) {
+        server.send(400, "application/json", "{\"error\":\"rh and target must be finite\"}");
+        return;
+    }
 
     if (server.hasArg("zone")) {
         String z = server.arg("zone");
@@ -887,24 +1542,42 @@ a{color:#58a6ff;text-decoration:none}
 </style></head><body>
 <div class="row"><strong>Filament Dryer<span id="hiBadge" class="badge">90°C</span></strong><span id="lnk" class="mut">...</span><span class="mut">Wi-Fi: <b id="rssi">--</b> dBm | <a href="/setup">Setup</a></span></div>
 <div class="grid" id="zones"></div>
+<div class="card" style="margin-top:12px">
+  <div class="row"><strong>Programovatelné profily</strong>
+    <label class="mut">Počet <select id="presetCount">
+      <option>1</option><option>2</option><option>3</option><option selected>4</option>
+      <option>5</option><option>6</option><option>7</option><option>8</option>
+      <option>9</option><option>10</option><option>11</option><option>12</option>
+    </select></label>
+    <button class="sec" onclick="savePresetCount()">Uložit počet</button>
+  </div>
+  <div id="presetSettings"></div>
+</div>
 <button class="stop" onclick="fetch('/api/stop',{method:'POST'}).then(upd)">STOP VŠE</button>
 <script>
 const $=id=>document.getElementById(id);
+let presetData=[], presetCount=4;
 $('zones').innerHTML=[0,1].map(i=>`
 <div class="card">
   <div class="row"><strong>${i?'Pravá komora (R)':'Levá komora (L)'}</strong><span id="flt${i}" class="mut">NONE</span></div>
   <div class="row"><div class="big"><span id="t${i}">--</span> °C</div><div class="big"><span id="rh${i}">--</span> %</div></div>
   <div class="row mut"><span>Cíl: <b id="tgt${i}">0</b> °C</span><span>Zbývá: <b id="rem${i}">0:00</b></span></div>
+  <div class="row mut"><span>Fáze: <b id="phase${i}">PŘIPRAVENO</b></span><span id="rhProgress${i}"></span></div>
   <div class="row mut"><span>NTC: <b id="ntc${i}">--</b> °C</span><span>PTC: <b id="ptc${i}">0</b> | FAN: <b id="fan${i}">0</b></span></div>
-  <div class="row">
-    <button class="sec" onclick="go(${i},50,240)">PLA 50°</button>
-    <button class="sec" onclick="go(${i},60,360)">PETG 60°</button>
-    <button class="sec" onclick="go(${i},70,480)">PC 70°</button>
-  </div>
+  <div class="row" id="presetButtons${i}"></div>
   <div class="row">
     <label class="mut">°C <input id="inT${i}" type="number" min="30" max="70" value="60"></label>
     <label class="mut">min <input id="inM${i}" type="number" min="10" max="1440" value="240"></label>
     <button onclick="go(${i},$('inT${i}').value,$('inM${i}').value)">Start</button>
+  </div>
+  <div class="row mut">
+    <label><input id="rhFinish${i}" type="checkbox" style="width:auto"> Dodušovat do RH ≤</label>
+    <input id="rhTarget${i}" type="number" min="5" max="60" value="20" style="width:50px"> %
+  </div>
+  <div class="row mut">
+    <label>Kalibrace T <input id="tCal${i}" type="number" min="-5" max="5" step="0.1" value="0" style="width:54px"> °C</label>
+    <label>RH <input id="rhCal${i}" type="number" min="-15" max="15" step="0.1" value="0" style="width:54px"> %</label>
+    <button class="sec" onclick="saveCal(${i})">Kalibrovat</button>
   </div>
   <div class="row mut">
     <label><input id="auEn${i}" type="checkbox" style="width:auto"> Auto ≥</label>
@@ -914,7 +1587,68 @@ $('zones').innerHTML=[0,1].map(i=>`
   </div>
   <button class="stop" onclick="fetch('/api/stop?zone=${i}',{method:'POST'}).then(upd)">STOP ${i?'R':'L'}</button>
 </div>`).join('');
-function go(z,t,m){fetch(`/api/set?zone=${z}&target=${t}&minutes=${m}&fan=1`,{method:'POST'}).then(upd);}
+function go(z,t,m){
+  const rhOn=$('rhFinish'+z).checked?1:0, rh=$('rhTarget'+z).value;
+  fetch(`/api/set?zone=${z}&target=${t}&minutes=${m}&fan=1&rh_finish=${rhOn}&rh_target=${rh}`,{method:'POST'}).then(upd);
+}
+function goPreset(z,index){
+  const p=presetData[index];
+  if(!p)return;
+  fetch(`/api/set?zone=${z}&target=${p.target_c}&seconds=${p.minutes*60}&fan=1&rh_finish=${p.rh_finish?1:0}&rh_target=${p.rh_target}`,{method:'POST'}).then(upd);
+}
+function savePreset(index){
+  const label=$('pLabel'+index).value, target=$('pTarget'+index).value;
+  const minutes=$('pMinutes'+index).value, rhOn=$('pRhOn'+index).checked?1:0;
+  const rh=$('pRhTarget'+index).value;
+  fetch(`/api/preset?slot=${index}&label=${encodeURIComponent(label)}&target=${target}&minutes=${minutes}&rh_finish=${rhOn}&rh_target=${rh}`,{method:'POST'}).then(async r=>{
+    if(!r.ok){const e=await r.json();alert(e.error||'Profil se nepodařilo uložit');return;}
+    upd();
+  });
+}
+function savePresetCount(){
+  fetch(`/api/preset_count?count=${$('presetCount').value}`,{method:'POST'}).then(async r=>{
+    if(!r.ok){const e=await r.json();alert(e.error||'Počet profilů se nepodařilo uložit');return;}
+    upd();
+  });
+}
+function renderPresets(p,maxT){
+  presetData=p.presets; presetCount=p.count;
+  if(document.activeElement!==$('presetCount')) $('presetCount').value=p.count;
+  [0,1].forEach(z=>{
+    $('presetButtons'+z).innerHTML=presetData.map((item,index)=>
+      `<button class="sec" onclick="goPreset(${z},${index})">${item.label} ${item.target_c.toFixed(0)}°</button>`
+    ).join('');
+  });
+  const panel=$('presetSettings');
+  if(panel.dataset.count!==String(p.count)){
+    panel.dataset.count=String(p.count);
+    panel.innerHTML=presetData.map((item,index)=>`
+      <div class="row mut">
+        <b>${index+1}.</b>
+        <label>Název <input id="pLabel${index}" maxlength="6" style="width:58px"></label>
+        <label>°C <input id="pTarget${index}" type="number" min="35" max="${$('inT0').max}" step="0.1" style="width:58px"></label>
+        <label>min <input id="pMinutes${index}" type="number" min="30" max="1440" style="width:66px"></label>
+        <label><input id="pRhOn${index}" type="checkbox" style="width:auto"> RH</label>
+        <input id="pRhTarget${index}" type="number" min="5" max="60" style="width:54px"> %
+        <button class="sec" onclick="savePreset(${index})">Uložit</button>
+      </div>`).join('');
+  }
+  presetData.forEach((item,index)=>{
+    $('pTarget'+index).max=maxT;
+    if(document.activeElement!==$('pLabel'+index)) $('pLabel'+index).value=item.label;
+    if(document.activeElement!==$('pTarget'+index)) $('pTarget'+index).value=item.target_c.toFixed(1);
+    if(document.activeElement!==$('pMinutes'+index)) $('pMinutes'+index).value=item.minutes;
+    if(document.activeElement!==$('pRhOn'+index)) $('pRhOn'+index).checked=item.rh_finish;
+    if(document.activeElement!==$('pRhTarget'+index)) $('pRhTarget'+index).value=item.rh_target.toFixed(1);
+  });
+}
+function saveCal(z){
+  const t=$('tCal'+z).value, rh=$('rhCal'+z).value;
+  fetch(`/api/cal?zone=${z}&temp_offset=${t}&rh_offset=${rh}`,{method:'POST'}).then(async r=>{
+    if(!r.ok){const e=await r.json();alert(e.error||'Kalibraci se nepodařilo uložit');return;}
+    upd();
+  });
+}
 function setAuto(z){
   const en=$('auEn'+z).checked?1:0, rh=$('auRh'+z).value, t=$('auT'+z).value;
   fetch(`/api/auto?zone=${z}&enable=${en}&rh=${rh}&target=${t}`,{method:'POST'}).then(upd);
@@ -923,21 +1657,29 @@ function fmt(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sc=s%60;ret
 async function upd(){
   try{
     const d=await(await fetch('/api/status')).json();
+    const p=await(await fetch('/api/presets')).json();
+    const maxT=d.max_t||70;
+    renderPresets(p,maxT);
     $('lnk').textContent=d.online?'GD32 ONLINE':'GD32 OFFLINE';
     $('lnk').className=d.online?'ok':'err';
     $('rssi').textContent=d.ap_mode?'AP':d.wifi_rssi;
     $('hiBadge').style.display=d.hi_temp?'inline-block':'none';
-    const maxT=d.max_t||70;
     d.zones.forEach((z,i)=>{
       $('inT'+i).max=maxT;$('auT'+i).max=maxT;
       $('t'+i).textContent=z.temp_c.toFixed(1);$('rh'+i).textContent=z.rh_pct.toFixed(0);
       $('tgt'+i).textContent=z.target_c.toFixed(0);$('rem'+i).textContent=fmt(z.remaining_s);
+      $('phase'+i).textContent=({PREHEAT:'PŘEDEHŘEV',DRYING:'SUŠENÍ',RH_FINISH:'DOUŠUŠOVÁNÍ',IDLE:'PŘIPRAVENO'})[z.phase]||z.phase;
+      $('rhProgress'+i).textContent=z.rh_finish?(z.rh_valid?`${z.rh_pct.toFixed(0)} / ${z.rh_target.toFixed(0)} %`:'RH ČIDLO NEDOSTUPNÉ'):'';
       $('ntc'+i).textContent=z.ntc_c??'--';$('ptc'+i).textContent=z.ptc?'ON':'OFF';
       $('fan'+i).textContent=z.fan?'ON':'OFF';
       $('flt'+i).textContent=z.fault_str;$('flt'+i).className=z.fault?'err':'mut';
       if(document.activeElement!==$('auEn'+i)) $('auEn'+i).checked=!!z.auto;
       if(document.activeElement!==$('auRh'+i)) $('auRh'+i).value=z.auto_rh;
       if(document.activeElement!==$('auT'+i))  $('auT'+i).value=z.auto_t;
+      if(document.activeElement!==$('rhFinish'+i)) $('rhFinish'+i).checked=!!z.rh_finish;
+      if(document.activeElement!==$('rhTarget'+i)) $('rhTarget'+i).value=z.rh_target;
+      if(document.activeElement!==$('tCal'+i)) $('tCal'+i).value=z.temp_cal_offset_c.toFixed(1);
+      if(document.activeElement!==$('rhCal'+i)) $('rhCal'+i).value=z.rh_cal_offset_pct.toFixed(1);
     });
   }catch(e){$('lnk').textContent='HTTP ERR';$('lnk').className='err';}
 }
@@ -953,6 +1695,8 @@ void setup() {
 
     load_config();
     load_auto_cfg();
+    load_sensor_cal_cfg();
+    load_preset_cfg();
     mqtt.setCallback(mqtt_on_message);
     apply_mqtt_settings();
 
@@ -991,7 +1735,11 @@ void setup() {
     server.on("/setup", HTTP_POST, handle_setup_post);
     server.on("/api/scan", HTTP_GET, handle_api_scan);
     server.on("/api/status", HTTP_GET, send_status_json);
+    server.on("/api/presets", HTTP_GET, send_presets_json);
     server.on("/api/set", HTTP_ANY, handle_api_set);
+    server.on("/api/cal", HTTP_ANY, handle_api_calibration);
+    server.on("/api/preset", HTTP_ANY, handle_api_preset);
+    server.on("/api/preset_count", HTTP_ANY, handle_api_preset_count);
     server.on("/api/stop", HTTP_ANY, handle_api_stop);
     server.on("/api/auto", HTTP_ANY, handle_api_auto);
     server.onNotFound([]() {
@@ -1012,6 +1760,16 @@ void loop() {
     poll_gd32_uart(now);
 
     if (!g_mcu_flashing) {
+        if (!gd32_is_online(now)) {
+            g_sensor_cal_synced = false;
+            g_preset_synced = false;
+        } else if (!g_sensor_cal_synced) {
+            sync_sensor_calibration();
+        }
+        if (gd32_is_online(now) && !g_preset_synced) {
+            sync_presets_to_gd32();
+        }
+
         if ((now - g_last_ping_ms) >= PING_INTERVAL_MS) {
             g_last_ping_ms = now;
             gd32_send("PING");
@@ -1032,6 +1790,16 @@ void loop() {
         g_last_1s_ms += 1000u;
         for (uint8_t ch = 0; ch < 2u; ch++) {
             if (!g_plan[ch].active) continue;
+
+            if (g_plan[ch].gd32_managed) {
+                if ((now - g_plan[ch].last_push_ms) >= (TTL_REFRESH_STEP_S * 1000u)) {
+                    g_plan[ch].last_push_ms = now;
+                    gd32_push_zone(ch, g_plan[ch].target_c, GD32_LEASE_TTL_S,
+                                   g_plan[ch].fan_on);
+                }
+                continue;
+            }
+
             if (g_plan[ch].remaining_s > 0) g_plan[ch].remaining_s--;
             if (g_plan[ch].remaining_s == 0) {
                 stop_zone(ch, g_auto[ch].running);

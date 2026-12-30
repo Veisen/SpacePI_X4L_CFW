@@ -6,10 +6,14 @@ typedef enum {
     LCD_EDIT_NONE   = 0,
     LCD_EDIT_TEMP   = 1,
     LCD_EDIT_TIME   = 2,
-    LCD_EDIT_PRESET = 3
+    LCD_EDIT_PRESET = 3,
+    LCD_EDIT_RH_FINISH = 4,
+    LCD_EDIT_RH_TARGET = 5
 } lcd_edit_mode_t;
 
-void lcd_panel_set_edit(uint8_t ch, lcd_edit_mode_t mode, float preview_temp_c, uint32_t preview_dur_s);
+void lcd_panel_set_edit(uint8_t ch, lcd_edit_mode_t mode, float preview_temp_c,
+                        uint32_t preview_dur_s, bool rh_finish_enabled,
+                        float rh_target_pct, const char *preview_label);
 
 void lcd_panel_init_start(uint32_t now_ms);
 void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms);

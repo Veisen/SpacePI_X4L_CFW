@@ -11,10 +11,26 @@ Open-source, local-first custom firmware for the **Creality Space Pi X4L** filam
 ## Features
 
 - **Independent L/R Chamber Control:** Separate temperature targets (up to 70 °C), timers, presets, and local button controls.
-- **Hardware Safety on GD32:** Independent watchdog, 85 °C hard chamber cutoff, 140 °C NTC overtemp protection, and automatic heater shutdown on ESP32 link loss.
+- **Hardware Safety on GD32:** Independent watchdog, 85 °C hard chamber cutoff, and 140 °C NTC overtemp protection. An active drying cycle continues if the ESP32 link is lost. During active heating, the GD32 commands the fan on and delays heater output for three seconds; after heating, it runs the fan for at least 60 seconds and until the NTC is at or below 45 °C (15-minute maximum).
+- **Preheat and RH Finish:** The drying timer starts after the target temperature has been stable for 30 seconds. Optionally continue drying until humidity is at or below the selected threshold for five minutes, with a four-hour extension limit.
+- **Programmable Filament Presets:** Configure up to 12 named profiles online with temperature, minimum time, and optional RH finish. Four built-in profiles remain available when the ESP32 link is absent.
 - **Celsius / Fahrenheit (`°C` / `°F`):** Switchable display units via UART (`UNIT C` / `UNIT F`).
 - **ESP32-C3 Web UI & Setup Wizard:** Built-in captive portal AP (`Filament-Dryer-Setup`) for Wi-Fi & MQTT configuration, live status dashboard, and humidity-triggered **Auto-Dry**.
 - **All-in-One OTA Updates:** A custom 8 KB UART bootloader on the GD32 allows the ESP32-C3 to embed and automatically flash the GD32 firmware over UART whenever a new release is uploaded via `/update`.
+
+### Drying Cycle Controls
+
+- The optional RH finish can be enabled in the web UI or from the physical LCD controls. Its target is adjustable from 5% to 60% RH; the default is 20%.
+- LCD preset selection uses the existing **SET → preset → + / -** controls; a long press starts the selected profile. Online, the number of profiles follows the saved Web UI count (up to 12); without ESP32, the four built-in profiles are restored. Profile changes affect future starts, not an already-running cycle.
+- Configure profile names (1–6 letters/digits), temperature, duration, and optional RH finish in **Programovatelné profily** in the Web UI. The small segmented LCD displays the short label using approximate 7-segment letter shapes.
+- Per-chamber AHT20 calibration is available in the web UI and through HTTP/MQTT. Temperature correction is limited to ±5 °C and RH correction to ±15 percentage points; both default to zero. Corrections affect normal readings and control, not raw overtemperature protection. Values are stored in ESP32 NVS and reapplied to the GD32 over UART.
+- On the LCD, press **SET** to cycle through temperature, time, preset, RH finish on/off, and RH target. Use **+ / -** to change the selected value; the RH options are identified by `RH ON`, `RH OFF`, and `RH SET`.
+- While the GD32 is preheating, the LCD shows `PRE` and blinks the heater indicator. The selected minimum drying time begins only after the target temperature remains stable for 30 seconds.
+- If either the chamber AHT20 or heater NTC becomes invalid, that chamber stops heating and reports a sensor fault; it does not automatically resume when the sensor recovers.
+- The GD32 reports a no-rise fault if NTC temperature fails to rise by 3 °C during three minutes of sustained heater demand above 50%. It also latches a suspected stuck-heater fault if the NTC rises more than 10 °C from its off-state minimum and exceeds 60 °C; inspect the heater switching hardware before resetting the controller. Fan control checks only the commanded output, not actual fan rotation or airflow.
+- After that minimum time, enabled RH finish continues for up to four hours and completes when the RH target is met continuously for five minutes. If the RH sensor is unavailable or the target is not reached before the extension limit, the cycle stops with a fault.
+- HTTP calibration example: `POST /api/cal?zone=L&temp_offset=1.2&rh_offset=-3.0`. MQTT uses `<mqtt_base>/L/cal/set` with payload `1.2,-3.0` (or `R` for the other chamber). The values are also included in the `/api/status` and `<mqtt_base>/status` JSON.
+- HTTP preset configuration: `GET /api/presets`, then `POST /api/preset_count?count=6` and `POST /api/preset?slot=4&label=NYLON&target=65&minutes=360&rh_finish=1&rh_target=20`. MQTT uses `<mqtt_base>/preset/count/set` (count) and the zero-based `<mqtt_base>/preset/4/set` with payload `NYLON,65,360,1,20`; profile data is published retained on `<mqtt_base>/presets`.
 
 ---
 
@@ -25,7 +41,9 @@ Open-source, local-first custom firmware for the **Creality Space Pi X4L** filam
 | `PB6` (USART0 TX) | `GPIO20` (RX) | UART 115200 8N1 |
 | `PB7` (USART0 RX) | `GPIO21` (TX) | UART 115200 8N1 |
 | `GND` | `GND` | Common Ground |
-| `3.3V` / `5V` | `3V3` / `5V` | Power |
+| LCD connector `J12` pin 3 (5 V) | `5V` | ESP power; verify voltage on your board revision |
+
+On the documented `Dryer_Pro_V14` board, the 5 V rail is produced by an AMS1117 from 12 V and is available at J12 pin 3. The linear regulator may become hot when powering the ESP32; monitor it during operation and use a 12 V-to-5 V buck converter if it gets too hot or the 5 V rail sags. Do not connect the ESP32's USB power and dryer 5 V at the same time.
 
 ---
 

@@ -13,10 +13,12 @@ extern void uart0_send_line(const char *s);
 extern void hw_watchdog_init(void);
 extern void hw_watchdog_feed(void);
 
-static void send_btn_apply(uint8_t ch, float temp_c, uint32_t dur_s) {
-    char cmd[48];
-    snprintf(cmd, sizeof(cmd), "BTN APPLY %u %.1f %lu\n",
-             (unsigned int)ch, temp_c, (unsigned long)dur_s);
+static void send_btn_apply(uint8_t ch, float temp_c, uint32_t dur_s,
+                           bool rh_finish_enabled, float rh_target_pct) {
+    char cmd[72];
+    snprintf(cmd, sizeof(cmd), "BTN APPLY %u %.1f %lu %u %.1f\n",
+             (unsigned int)ch, temp_c, (unsigned long)dur_s,
+             rh_finish_enabled ? 1u : 0u, rh_target_pct);
     uart0_send_line(cmd);
 }
 
@@ -28,14 +30,15 @@ static void send_btn_stop(uint8_t ch) {
 
 int main(void) {
     dryer_state_t state;
-    char line[96];
-
-    static const float    loc_t[4]   = { 50.0f, 60.0f, 65.0f, 70.0f };
-    static const uint32_t loc_ttl[4] = { 14400u, 21600u, 21600u, 28800u };
+    dryer_preset_t presets[PRESET_MAX_COUNT];
+    uint8_t preset_count = PRESET_DEFAULT_COUNT;
+    char line[256];
 
     uint8_t         loc_idx[2]   = { 0u, 0u };
     float           loc_set[2]   = { 50.0f, 50.0f };
     uint32_t        loc_dur[2]   = { 14400u, 14400u };
+    bool            loc_rh_finish[2] = { false, false };
+    float           loc_rh_target[2] = { RH_FINISH_DEFAULT_PCT, RH_FINISH_DEFAULT_PCT };
     lcd_edit_mode_t edit_mode[2] = { LCD_EDIT_NONE, LCD_EDIT_NONE };
     uint32_t        edit_ms[2]   = { 0u, 0u };
 
@@ -46,10 +49,12 @@ int main(void) {
     hw_init();
     uint32_t now = millis_now();
     safety_init(&state, now);
+    dryer_presets_init(presets, &preset_count);
     lcd_panel_init_start(now);
 
     uint32_t last_1s = now;
     uint8_t active_zone = 0u;
+    bool link_was_up = false;
     hw_watchdog_init();
 
     for (;;) {
@@ -57,7 +62,25 @@ int main(void) {
         now = millis_now();
 
         if (uart0_read_line(line, sizeof(line)) > 0) {
-            proto_uart_feed_line(line, &state, now);
+            proto_uart_feed_line(line, &state, now, presets, &preset_count);
+        }
+
+        if (state.link_ok) {
+            link_was_up = true;
+        } else if (link_was_up) {
+            dryer_presets_init(presets, &preset_count);
+            loc_idx[0] = 0u;
+            loc_idx[1] = 0u;
+            for (uint8_t i = 0u; i < 2u; i++) {
+                loc_set[i] = presets[0].target_c;
+                loc_dur[i] = presets[0].duration_s;
+                loc_rh_finish[i] = presets[0].rh_finish_enabled;
+                loc_rh_target[i] = presets[0].rh_target_pct;
+            }
+            link_was_up = false;
+        }
+        for (uint8_t i = 0u; i < 2u; i++) {
+            if (loc_idx[i] >= preset_count) loc_idx[i] = 0u;
         }
 
         uint8_t btn = hw_buttons_poll(now);
@@ -66,27 +89,41 @@ int main(void) {
                 if (edit_mode[active_zone] != LCD_EDIT_NONE) {
                     edit_mode[active_zone] = LCD_EDIT_NONE;
                     lcd_panel_set_edit(active_zone, LCD_EDIT_NONE,
-                                       loc_set[active_zone], loc_dur[active_zone]);
+                                       loc_set[active_zone], loc_dur[active_zone],
+                                       loc_rh_finish[active_zone], loc_rh_target[active_zone],
+                                       presets[loc_idx[active_zone]].label);
                 }
                 active_zone ^= 1u;
                 lcd_panel_select_zone(active_zone, now);
             }
 
             zone_state_t *z = &state.z[active_zone];
-            bool running = (z->target_c > 1.0f && z->ttl_remaining_s > 0u);
+            bool running = (z->target_c > 1.0f &&
+                            (z->ttl_remaining_s > 0u ||
+                             state.cycle[active_zone].phase != DRY_CYCLE_IDLE));
 
             /* Před vstupem do editace běžící komory převezmi aktuální cíl z UI */
             if ((btn & (2u | 4u | 8u)) && edit_mode[active_zone] == LCD_EDIT_NONE && running) {
                 loc_set[active_zone] = z->target_c;
-                if (!state.link_ok) {
-                    /* V online režimu je ttl_remaining_s jen 120s lease z ESP32, proto nekopírujeme */
+                if (state.cycle[active_zone].phase != DRY_CYCLE_IDLE) {
+                    loc_dur[active_zone] = state.cycle[active_zone].duration_s;
+                    loc_rh_finish[active_zone] = state.cycle[active_zone].rh_finish_enabled;
+                    loc_rh_target[active_zone] = state.cycle[active_zone].rh_target_pct;
+                } else if (!state.link_ok) {
                     loc_dur[active_zone] = z->ttl_remaining_s;
                 }
             }
 
-            if (btn & 8u) { /* SET: cykluje NONE -> TEMP -> TIME -> PRESET -> NONE */
-                edit_mode[active_zone] = (lcd_edit_mode_t)((edit_mode[active_zone] + 1u) % 4u);
+            if (btn & 8u) { /* SET: cykluje editovací položky */
+                edit_mode[active_zone] = (lcd_edit_mode_t)((edit_mode[active_zone] + 1u) % 6u);
                 edit_ms[active_zone]   = now;
+                if (edit_mode[active_zone] == LCD_EDIT_PRESET) {
+                    const dryer_preset_t *preset = &presets[loc_idx[active_zone]];
+                    loc_set[active_zone] = preset->target_c;
+                    loc_dur[active_zone] = preset->duration_s;
+                    loc_rh_finish[active_zone] = preset->rh_finish_enabled;
+                    loc_rh_target[active_zone] = preset->rh_target_pct;
+                }
             }
 
             if (btn & (2u | 4u)) { /* PLUS / MINUS */
@@ -109,18 +146,34 @@ int main(void) {
                     if (d > 86400) d = 86400;  /* max 24:00 */
                     loc_dur[active_zone] = (uint32_t)d;
                 } else if (edit_mode[active_zone] == LCD_EDIT_PRESET) {
-                    loc_idx[active_zone] = (uint8_t)((loc_idx[active_zone] + 4 + dir) % 4);
-                    loc_set[active_zone] = loc_t[loc_idx[active_zone]];
-                    loc_dur[active_zone] = loc_ttl[loc_idx[active_zone]];
+                    int next = (int)loc_idx[active_zone] + dir;
+                    if (next < 0) next = (int)preset_count - 1;
+                    if (next >= (int)preset_count) next = 0;
+                    loc_idx[active_zone] = (uint8_t)next;
+                    const dryer_preset_t *preset = &presets[loc_idx[active_zone]];
+                    loc_set[active_zone] = preset->target_c;
+                    loc_dur[active_zone] = preset->duration_s;
+                    loc_rh_finish[active_zone] = preset->rh_finish_enabled;
+                    loc_rh_target[active_zone] = preset->rh_target_pct;
+                } else if (edit_mode[active_zone] == LCD_EDIT_RH_FINISH) {
+                    loc_rh_finish[active_zone] = (dir > 0);
+                } else if (edit_mode[active_zone] == LCD_EDIT_RH_TARGET) {
+                    float rh = loc_rh_target[active_zone] + (float)dir;
+                    if (rh < RH_FINISH_MIN_PCT) rh = RH_FINISH_MIN_PCT;
+                    if (rh > RH_FINISH_MAX_PCT) rh = RH_FINISH_MAX_PCT;
+                    loc_rh_target[active_zone] = rh;
                 }
 
                 /* Pokud komora už běží, propis změnu hned (do ESP32 nebo lokálně) */
                 if (running) {
                     if (state.link_ok) {
-                        send_btn_apply(active_zone, loc_set[active_zone], loc_dur[active_zone]);
+                        send_btn_apply(active_zone, loc_set[active_zone], loc_dur[active_zone],
+                                       loc_rh_finish[active_zone], loc_rh_target[active_zone]);
                     } else {
-                        z->target_c        = loc_set[active_zone];
-                        z->ttl_remaining_s = loc_dur[active_zone];
+                        (void)safety_start_cycle(&state, active_zone, loc_set[active_zone],
+                                                 loc_dur[active_zone], true,
+                                                 loc_rh_finish[active_zone],
+                                                 loc_rh_target[active_zone]);
                     }
                 }
             }
@@ -131,33 +184,35 @@ int main(void) {
                     if (state.link_ok) {
                         send_btn_stop(active_zone);
                     } else {
-                        z->target_c        = 0.0f;
-                        z->ttl_remaining_s = 0u;
-                        z->fan_on          = false;
-                        z->fault           = FAULT_NONE;
+                        safety_stop_zone(&state, active_zone, FAULT_NONE);
                     }
                 } else {
                     if (state.link_ok) {
-                        send_btn_apply(active_zone, loc_set[active_zone], loc_dur[active_zone]);
+                        send_btn_apply(active_zone, loc_set[active_zone], loc_dur[active_zone],
+                                       loc_rh_finish[active_zone], loc_rh_target[active_zone]);
                     } else {
-                        z->fault           = FAULT_NONE;
-                        z->target_c        = loc_set[active_zone];
-                        z->ttl_remaining_s = loc_dur[active_zone];
-                        z->fan_on          = true;
+                        (void)safety_start_cycle(&state, active_zone, loc_set[active_zone],
+                                                 loc_dur[active_zone], true,
+                                                 loc_rh_finish[active_zone],
+                                                 loc_rh_target[active_zone]);
                     }
                 }
             }
 
             lcd_panel_select_zone(active_zone, now);
             lcd_panel_set_edit(active_zone, edit_mode[active_zone],
-                               loc_set[active_zone], loc_dur[active_zone]);
+                               loc_set[active_zone], loc_dur[active_zone],
+                               loc_rh_finish[active_zone], loc_rh_target[active_zone],
+                               presets[loc_idx[active_zone]].label);
         }
 
         /* Ukončení blikání po 5 s nečinnosti */
         for (uint8_t i = 0u; i < 2u; i++) {
             if (edit_mode[i] != LCD_EDIT_NONE && (now - edit_ms[i]) >= 5000u) {
                 edit_mode[i] = LCD_EDIT_NONE;
-                lcd_panel_set_edit(i, LCD_EDIT_NONE, loc_set[i], loc_dur[i]);
+                lcd_panel_set_edit(i, LCD_EDIT_NONE, loc_set[i], loc_dur[i],
+                                   loc_rh_finish[i], loc_rh_target[i],
+                                   presets[loc_idx[i]].label);
             }
         }
 

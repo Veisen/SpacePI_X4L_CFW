@@ -6,7 +6,7 @@
 static volatile uint32_t s_ms = 0u;
 
 /* RX ring buffer pro USART0 (aby bit-bang LCD/AHT20 neztrácel znaky při 115200 Bd) */
-#define UART_RX_BUF_SZ 128u
+#define UART_RX_BUF_SZ 512u
 static volatile uint8_t  s_rx_buf[UART_RX_BUF_SZ];
 static volatile uint16_t s_rx_head = 0u;
 static volatile uint16_t s_rx_tail = 0u;
@@ -42,7 +42,7 @@ void uart0_send_line(const char *s) {
 }
 
 int uart0_read_line(char *buf, int max_len) {
-    static char acc[96];
+    static char acc[256];
     static int  idx = 0;
 
     while (s_rx_tail != s_rx_head) {

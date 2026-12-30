@@ -1,13 +1,16 @@
 #include "proto_uart.h"
 #include "dryer_config.h"
 #include "lcd_panel.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 __attribute__((weak)) void uart0_send_line(const char *s) { (void)s; }
 
-void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms) {
-    char out[160];
+void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
+                          dryer_preset_t presets[PRESET_MAX_COUNT],
+                          uint8_t *preset_count) {
+    char out[256];
 
     if (strncmp(line, "PING", 4) == 0) {
         safety_on_ping(st, now_ms);
@@ -29,7 +32,8 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms) 
     if (strncmp(line, "SETZ ", 5) == 0) {
         unsigned int ch = 0, ttl = 120, fan = 1;
         float target = 0.0f;
-        if (sscanf(line + 5, "%u %f %u %u", &ch, &target, &ttl, &fan) >= 2 && ch < 2u) {
+        if (sscanf(line + 5, "%u %f %u %u", &ch, &target, &ttl, &fan) >= 2 &&
+            ch < 2u && isfinite(target)) {
             safety_set_zone(st, (uint8_t)ch, target, ttl, fan != 0u, now_ms);
             uart0_send_line("OK SETZ\n");
         } else {
@@ -38,16 +42,71 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms) 
         return;
     }
 
+    if (strncmp(line, "RUNZ ", 5) == 0) {
+        unsigned int ch = 0u, fan = 1u, rh_finish = 0u;
+        unsigned long duration_s = 0u;
+        float target = 0.0f, rh_target = RH_FINISH_DEFAULT_PCT;
+        if (sscanf(line + 5, "%u %f %lu %u %u %f",
+                   &ch, &target, &duration_s, &fan, &rh_finish, &rh_target) == 6 &&
+            ch < 2u &&
+            safety_start_cycle(st, (uint8_t)ch, target, (uint32_t)duration_s,
+                               fan != 0u, rh_finish != 0u, rh_target)) {
+            uart0_send_line("OK RUNZ\n");
+        } else {
+            uart0_send_line("ERR RUNZ\n");
+        }
+        return;
+    }
+
+    if (strncmp(line, "PCNT ", 5) == 0) {
+        unsigned int count = 0u;
+        if (sscanf(line + 5, "%u", &count) == 1 && count <= UINT8_MAX &&
+            dryer_presets_set_count(preset_count, (uint8_t)count)) {
+            uart0_send_line("OK PCNT\n");
+        } else {
+            uart0_send_line("ERR PCNT\n");
+        }
+        return;
+    }
+
+    if (strncmp(line, "PSET ", 5) == 0) {
+        unsigned int index = 0u, rh_finish = 0u;
+        unsigned long duration_s = 0u;
+        char label[PRESET_LABEL_MAX + 1u] = { 0 };
+        float target = 0.0f, rh_target = RH_FINISH_DEFAULT_PCT;
+        if (sscanf(line + 5, "%u %6s %f %lu %u %f",
+                   &index, label, &target, &duration_s, &rh_finish, &rh_target) == 6 &&
+            index < PRESET_MAX_COUNT &&
+            dryer_preset_set(presets, (uint8_t)index, label, target,
+                             (uint32_t)duration_s, rh_finish != 0u, rh_target)) {
+            uart0_send_line("OK PSET\n");
+        } else {
+            uart0_send_line("ERR PSET\n");
+        }
+        return;
+    }
+
     if (strncmp(line, "STAT", 4) == 0) {
         const zone_state_t *l = &st->z[0];
         const zone_state_t *r = &st->z[1];
+        const dry_cycle_state_t *cl = &st->cycle[0];
+        const dry_cycle_state_t *cr = &st->cycle[1];
         snprintf(out, sizeof(out),
-                 "STAT L=%.1f,%.1f,%.1f,%lu,%u,%u,%u,%d R=%.1f,%.1f,%.1f,%lu,%u,%u,%u,%d LINK=%u\n",
+                 "STAT L=%.1f,%.1f,%.1f,%lu,%u,%u,%u,%d R=%.1f,%.1f,%.1f,%lu,%u,%u,%u,%d LINK=%u "
+                 "C0=%u,%lu,%lu,%u,%.1f,%u,%lu,%lu C1=%u,%lu,%lu,%u,%.1f,%u,%lu,%lu\n",
                  l->temp_c, l->rh_pct, l->target_c, (unsigned long)l->ttl_remaining_s,
                  l->ptc_on ? 1u : 0u, l->fan_on ? 1u : 0u, (unsigned int)l->fault, (int)l->ntc_decic,
                  r->temp_c, r->rh_pct, r->target_c, (unsigned long)r->ttl_remaining_s,
                  r->ptc_on ? 1u : 0u, r->fan_on ? 1u : 0u, (unsigned int)r->fault, (int)r->ntc_decic,
-                 st->link_ok ? 1u : 0u);
+                 st->link_ok ? 1u : 0u,
+                 (unsigned int)cl->phase, (unsigned long)cl->duration_s,
+                 (unsigned long)cl->remaining_s, cl->rh_finish_enabled ? 1u : 0u,
+                 cl->rh_target_pct, l->rh_valid ? 1u : 0u,
+                 (unsigned long)cl->rh_stable_s, (unsigned long)cl->rh_extension_remaining_s,
+                 (unsigned int)cr->phase, (unsigned long)cr->duration_s,
+                 (unsigned long)cr->remaining_s, cr->rh_finish_enabled ? 1u : 0u,
+                 cr->rh_target_pct, r->rh_valid ? 1u : 0u,
+                 (unsigned long)cr->rh_stable_s, (unsigned long)cr->rh_extension_remaining_s);
         uart0_send_line(out);
         return;
     }
@@ -73,6 +132,18 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms) 
         bool en = (line[7] == '1');
         safety_set_high_temp(en);
         uart0_send_line(en ? "OK HITEMP 1\n" : "OK HITEMP 0\n");
+        return;
+    }
+
+    if (strncmp(line, "CALZ ", 5) == 0) {
+        unsigned int ch = 0u;
+        float temp_offset = 0.0f, rh_offset = 0.0f;
+        if (sscanf(line + 5, "%u %f %f", &ch, &temp_offset, &rh_offset) == 3 &&
+            safety_set_sensor_calibration(st, (uint8_t)ch, temp_offset, rh_offset)) {
+            uart0_send_line("OK CALZ\n");
+        } else {
+            uart0_send_line("ERR CALZ\n");
+        }
         return;
     }
 

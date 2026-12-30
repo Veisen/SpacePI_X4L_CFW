@@ -1,6 +1,8 @@
 #include "safety.h"
 #include "dryer_config.h"
+#include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* ============================================================================
  * 1:1 Creality Space Pi X4L inkrementální PID + 4-stavový automat
@@ -56,9 +58,155 @@ static pid_zone_t s_pid[2];
 static uint8_t    s_pid_div = 0u;
 static uint32_t   s_pwm_win_ms = 0u;
 
+typedef struct {
+    uint32_t fan_since_ms;
+    uint32_t fan_afterrun_start_ms;
+    uint32_t heater_check_start_ms;
+    uint32_t heater_off_start_ms;
+    int16_t heater_check_ntc;
+    int16_t heater_off_min_ntc;
+    bool fan_was_on;
+    bool fan_afterrun_active;
+    bool fan_afterrun_expired;
+    bool fan_latched;
+    bool heater_check_active;
+    bool heater_off_check_active;
+    bool heater_off_min_valid;
+} safety_guard_t;
+
+static safety_guard_t s_guard[2];
+
 static bool  s_hi_temp       = false;
 static float s_soft_max_c    = SOFT_TEMP_MAX_C;
 static float s_hard_cutoff_c = HARD_CUTOFF_C;
+
+static bool zone_is_active(const dryer_state_t *st, uint8_t ch) {
+    const zone_state_t *z = &st->z[ch];
+    return z->target_c > 1.0f &&
+           (z->ttl_remaining_s > 0u || st->cycle[ch].phase != DRY_CYCLE_IDLE);
+}
+
+static void fan_start_afterrun(uint8_t ch, uint32_t now_ms) {
+    if (s_guard[ch].fan_latched) return;
+    s_guard[ch].fan_afterrun_active = true;
+    s_guard[ch].fan_afterrun_expired = false;
+    s_guard[ch].fan_afterrun_start_ms = now_ms;
+}
+
+static bool fan_update(dryer_state_t *st, uint8_t ch, uint32_t now_ms,
+                       bool active) {
+    zone_state_t *z = &st->z[ch];
+    safety_guard_t *guard = &s_guard[ch];
+
+    if (active) {
+        guard->fan_afterrun_active = false;
+        guard->fan_afterrun_expired = false;
+    } else if (z->sensor_ok && z->ntc_decic != NTC_FAULT_RAW) {
+        if (z->ntc_decic <= FAN_AFTERRUN_NTC_DECIC) {
+            guard->fan_afterrun_expired = false;
+        } else if (!guard->fan_afterrun_active && !guard->fan_afterrun_expired &&
+                   !guard->fan_latched) {
+            fan_start_afterrun(ch, now_ms);
+        }
+    }
+
+    bool fan_on = active || z->fan_requested || guard->fan_latched;
+    if (!fan_on && guard->fan_afterrun_active) {
+        uint32_t elapsed = now_ms - guard->fan_afterrun_start_ms;
+        bool cold = z->sensor_ok && z->ntc_decic != NTC_FAULT_RAW &&
+                    z->ntc_decic <= FAN_AFTERRUN_NTC_DECIC;
+        if (elapsed < FAN_AFTERRUN_MIN_MS ||
+            (!cold && elapsed < FAN_AFTERRUN_MAX_MS)) {
+            fan_on = true;
+        } else {
+            guard->fan_afterrun_active = false;
+            guard->fan_afterrun_expired = true;
+        }
+    }
+
+    if (fan_on && !guard->fan_was_on) {
+        guard->fan_since_ms = now_ms;
+    } else if (!fan_on) {
+        guard->fan_since_ms = 0u;
+    }
+    guard->fan_was_on = fan_on;
+    z->fan_on = fan_on;
+
+    return fan_on && (now_ms - guard->fan_since_ms) >= FAN_LEAD_MS;
+}
+
+static fault_code_t heater_guard_check(dryer_state_t *st, uint8_t ch,
+                                       uint32_t now_ms, bool active,
+                                       bool fan_ready) {
+    zone_state_t *z = &st->z[ch];
+    safety_guard_t *guard = &s_guard[ch];
+
+    if (active) {
+        guard->heater_off_check_active = false;
+        guard->heater_off_min_valid = false;
+
+        bool heating_expected = fan_ready &&
+                                s_pid[ch].pwm > HEATER_NO_RISE_MIN_PWM &&
+                                z->sensor_ok && z->ntc_decic != NTC_FAULT_RAW;
+        if (!heating_expected) {
+            guard->heater_check_active = false;
+            return FAULT_NONE;
+        }
+
+        if (!guard->heater_check_active) {
+            guard->heater_check_active = true;
+            guard->heater_check_start_ms = now_ms;
+            guard->heater_check_ntc = z->ntc_decic;
+            return FAULT_NONE;
+        }
+
+        if ((now_ms - guard->heater_check_start_ms) >= HEATER_NO_RISE_TIMEOUT_MS) {
+            int32_t rise = (int32_t)z->ntc_decic - guard->heater_check_ntc;
+            if (rise < HEATER_NO_RISE_MIN_DECIC) return FAULT_HEATER_NO_RISE;
+            guard->heater_check_start_ms = now_ms;
+            guard->heater_check_ntc = z->ntc_decic;
+        }
+        return FAULT_NONE;
+    }
+
+    guard->heater_check_active = false;
+    if (!guard->heater_off_check_active) {
+        guard->heater_off_check_active = true;
+        guard->heater_off_start_ms = now_ms;
+        guard->heater_off_min_valid = false;
+    }
+    if (!z->sensor_ok || z->ntc_decic == NTC_FAULT_RAW) {
+        return FAULT_NONE;
+    }
+
+    if (!guard->heater_off_min_valid ||
+        z->ntc_decic < guard->heater_off_min_ntc) {
+        guard->heater_off_min_ntc = z->ntc_decic;
+        guard->heater_off_min_valid = true;
+    }
+    if ((now_ms - guard->heater_off_start_ms) < HEATER_OFF_CHECK_DELAY_MS) {
+        return FAULT_NONE;
+    }
+    if (guard->heater_off_min_valid &&
+        z->ntc_decic > HEATER_STUCK_MIN_NTC_DECIC &&
+        ((int32_t)z->ntc_decic - guard->heater_off_min_ntc) >
+            HEATER_STUCK_RISE_DECIC) {
+        return FAULT_HEATER_STUCK_ON;
+    }
+    return FAULT_NONE;
+}
+
+static void dry_cycle_reset(dry_cycle_state_t *cycle) {
+    cycle->phase = DRY_CYCLE_IDLE;
+    cycle->duration_s = 0u;
+    cycle->remaining_s = 0u;
+    cycle->preheat_timeout_s = 0u;
+    cycle->target_stable_s = 0u;
+    cycle->rh_stable_s = 0u;
+    cycle->rh_extension_remaining_s = 0u;
+    cycle->rh_target_pct = RH_FINISH_DEFAULT_PCT;
+    cycle->rh_finish_enabled = false;
+}
 
 void safety_set_high_temp(bool en) {
     s_hi_temp       = en;
@@ -72,6 +220,20 @@ float safety_get_soft_max_c(void) {
 
 bool safety_is_high_temp(void) {
     return s_hi_temp;
+}
+
+bool safety_set_sensor_calibration(dryer_state_t *st, uint8_t ch,
+                                   float temp_offset_c, float rh_offset_pct) {
+    if (ch >= 2u || !isfinite(temp_offset_c) || !isfinite(rh_offset_pct) ||
+        temp_offset_c < -SENSOR_TEMP_CAL_LIMIT_C ||
+        temp_offset_c > SENSOR_TEMP_CAL_LIMIT_C ||
+        rh_offset_pct < -SENSOR_RH_CAL_LIMIT_PCT ||
+        rh_offset_pct > SENSOR_RH_CAL_LIMIT_PCT) {
+        return false;
+    }
+    st->sensor_temp_offset_c[ch] = temp_offset_c;
+    st->sensor_rh_offset_pct[ch] = rh_offset_pct;
+    return true;
 }
 
 static void pid_reset(pid_zone_t *p) {
@@ -311,11 +473,11 @@ static void pid_tick_2s(pid_zone_t *p, int16_t ntc_dC, int16_t box_dC) {
  * Puvodni safety vrstva + 2s softwarove PWM okno
  * ============================================================================ */
 void hw_set_ptc(uint8_t mask) {
-    if (mask & 0x01u) gpio_bit_set(GPIOA, PIN_PTC1_MASK);
-    else              gpio_bit_reset(GPIOA, PIN_PTC1_MASK);
+    if (mask & 0x01u) gpio_bit_set(GPIOA, PIN_PTC_LEFT_MASK);
+    else              gpio_bit_reset(GPIOA, PIN_PTC_LEFT_MASK);
 
-    if (mask & 0x02u) gpio_bit_set(GPIOA, PIN_PTC2_MASK);
-    else              gpio_bit_reset(GPIOA, PIN_PTC2_MASK);
+    if (mask & 0x02u) gpio_bit_set(GPIOA, PIN_PTC_RIGHT_MASK);
+    else              gpio_bit_reset(GPIOA, PIN_PTC_RIGHT_MASK);
 }
 
 void hw_set_fans(uint8_t mask) {
@@ -335,25 +497,36 @@ static void zone_apply_outputs(const dryer_state_t *st) {
 
 void safety_init(dryer_state_t *st, uint32_t now_ms) {
     for (uint8_t ch = 0u; ch < 2u; ch++) {
+        memset(&s_guard[ch], 0, sizeof(s_guard[ch]));
         st->z[ch].target_c = 0.0f;
         st->z[ch].temp_c = 0.0f;
+        st->z[ch].raw_temp_c = 0.0f;
         st->z[ch].rh_pct = 0.0f;
         st->z[ch].ntc_decic = NTC_FAULT_RAW;
         st->z[ch].ntc_fault = false;
         st->z[ch].ntc_overtemp = false;
         st->z[ch].sensor_ok = false;
+        st->z[ch].aht_valid = false;
+        st->z[ch].rh_valid = false;
         st->z[ch].ttl_remaining_s = 0u;
         st->z[ch].ptc_on = false;
+        st->z[ch].fan_requested = false;
         st->z[ch].fan_on = false;
         st->z[ch].fault = FAULT_NONE;
+        dry_cycle_reset(&st->cycle[ch]);
         pid_reset(&s_pid[ch]);
     }
     s_pid_div = 0u;
     s_pwm_win_ms = now_ms;
     st->boot_ms = now_ms;
+    st->now_ms = now_ms;
     st->last_ping_ms = now_ms;
     st->ntc_armed = false;
     st->link_ok = false;
+    for (uint8_t ch = 0u; ch < 2u; ch++) {
+        st->sensor_temp_offset_c[ch] = 0.0f;
+        st->sensor_rh_offset_pct[ch] = 0.0f;
+    }
     hw_set_ptc(0u);
     hw_set_fans(0u);
 }
@@ -369,58 +542,172 @@ void safety_on_ping(dryer_state_t *st, uint32_t now_ms) {
 }
 
 void safety_set_zone(dryer_state_t *st, uint8_t ch, float target_c, uint32_t ttl_s, bool fan_on, uint32_t now_ms) {
-    if (ch >= 2u) return;
+    if (ch >= 2u || !isfinite(target_c)) return;
 
+    st->now_ms = now_ms;
     zone_state_t *z = &st->z[ch];
-    if (z->fault == FAULT_OVERTEMP) {
-        return; /* po přehřátí vyžaduje nejprve STOP */
-    }
-
     if (target_c < 0.0f) target_c = 0.0f;
     if (target_c > s_soft_max_c) target_c = s_soft_max_c;
 
+    if (target_c <= 1.0f) {
+        safety_stop_zone(st, ch, FAULT_NONE);
+        z->fan_requested = fan_on;
+        if (fan_on) {
+            fan_update(st, ch, now_ms, false);
+            zone_apply_outputs(st);
+        }
+        st->last_ping_ms = now_ms;
+        st->link_ok = true;
+        return;
+    }
+
+    if (z->fault == FAULT_OVERTEMP ||
+        z->fault == FAULT_HEATER_STUCK_ON ||
+        !z->sensor_ok || !z->aht_valid) {
+        return;
+    }
+
     z->target_c = target_c;
     z->ttl_remaining_s = (ttl_s > 0u) ? ttl_s : DEFAULT_TTL_S;
-    z->fan_on = fan_on;
+    z->fan_requested = fan_on;
+    s_guard[ch].heater_check_active = false;
+    s_guard[ch].heater_off_check_active = false;
     if (z->fault == FAULT_TTL_EXPIRED || z->fault == FAULT_WATCHDOG) {
         z->fault = FAULT_NONE;
     }
+    if (z->fault == FAULT_HEATER_NO_RISE) z->fault = FAULT_NONE;
 
     st->last_ping_ms = now_ms;
     st->link_ok = true;
 }
 
+bool safety_start_cycle(dryer_state_t *st, uint8_t ch, float target_c,
+                        uint32_t duration_s, bool fan_on,
+                        bool rh_finish_enabled, float rh_target_pct) {
+    if (ch >= 2u || duration_s == 0u || !isfinite(target_c) ||
+        !isfinite(rh_target_pct) ||
+        target_c <= 1.0f ||
+        (rh_finish_enabled &&
+         (rh_target_pct < RH_FINISH_MIN_PCT || rh_target_pct > RH_FINISH_MAX_PCT))) {
+        return false;
+    }
+
+    zone_state_t *z = &st->z[ch];
+    if (z->fault == FAULT_OVERTEMP || z->fault == FAULT_HEATER_STUCK_ON ||
+        !z->sensor_ok || !z->aht_valid) return false;
+
+    if (target_c > s_soft_max_c) target_c = s_soft_max_c;
+    z->target_c = target_c;
+    z->ttl_remaining_s = DEFAULT_TTL_S;
+    z->fan_requested = fan_on;
+    s_guard[ch].heater_check_active = false;
+    s_guard[ch].heater_off_check_active = false;
+
+    dry_cycle_state_t *cycle = &st->cycle[ch];
+    dry_cycle_reset(cycle);
+    cycle->phase = DRY_CYCLE_PREHEAT;
+    cycle->duration_s = duration_s;
+    cycle->remaining_s = duration_s;
+    cycle->preheat_timeout_s = DRY_PREHEAT_TIMEOUT_S;
+    cycle->rh_target_pct = rh_target_pct;
+    cycle->rh_finish_enabled = rh_finish_enabled;
+    if (z->fault == FAULT_TTL_EXPIRED || z->fault == FAULT_WATCHDOG ||
+        z->fault == FAULT_RH_TIMEOUT || z->fault == FAULT_PREHEAT_TIMEOUT ||
+        z->fault == FAULT_HEATER_NO_RISE) {
+        z->fault = FAULT_NONE;
+    }
+    return true;
+}
+
 void safety_stop_zone(dryer_state_t *st, uint8_t ch, fault_code_t reason) {
     if (ch >= 2u) return;
     zone_state_t *z = &st->z[ch];
+    bool was_active = z->target_c > 1.0f || z->ttl_remaining_s > 0u ||
+                      st->cycle[ch].phase != DRY_CYCLE_IDLE || z->ptc_on;
+    bool ntc_hot = z->sensor_ok && z->ntc_decic != NTC_FAULT_RAW &&
+                   z->ntc_decic > FAN_AFTERRUN_NTC_DECIC;
+    if (was_active || ntc_hot) fan_start_afterrun(ch, st->now_ms);
+    if (z->fault == FAULT_HEATER_STUCK_ON &&
+        reason != FAULT_HEATER_STUCK_ON) {
+        reason = FAULT_HEATER_STUCK_ON;
+    }
     z->target_c = 0.0f;
     z->ttl_remaining_s = 0u;
     z->ptc_on = false;
-    z->fan_on = false;
+    z->fan_requested = false;
     z->fault = reason;
+    dry_cycle_reset(&st->cycle[ch]);
     pid_reset(&s_pid[ch]);
+    s_guard[ch].heater_check_active = false;
+    s_guard[ch].heater_off_check_active = false;
+    s_guard[ch].heater_off_min_valid = false;
+    (void)fan_update(st, ch, st->now_ms, false);
     zone_apply_outputs(st);
 }
 
 void safety_stop_all(dryer_state_t *st, fault_code_t reason) {
-    for (uint8_t ch = 0u; ch < 2u; ch++) {
-        st->z[ch].target_c = 0.0f;
-        st->z[ch].ttl_remaining_s = 0u;
-        st->z[ch].ptc_on = false;
-        st->z[ch].fan_on = false;
-        st->z[ch].fault = reason;
-        pid_reset(&s_pid[ch]);
-    }
-    hw_set_ptc(0u);
-    hw_set_fans(0u);
+    for (uint8_t ch = 0u; ch < 2u; ch++) safety_stop_zone(st, ch, reason);
 }
 
 void safety_tick_1s(dryer_state_t *st) {
     for (uint8_t ch = 0u; ch < 2u; ch++) {
+        zone_state_t *z = &st->z[ch];
+        dry_cycle_state_t *cycle = &st->cycle[ch];
+
         if (st->z[ch].ttl_remaining_s > 0u) {
             st->z[ch].ttl_remaining_s--;
-            if (st->z[ch].ttl_remaining_s == 0u) {
+            if (st->z[ch].ttl_remaining_s == 0u && cycle->phase == DRY_CYCLE_IDLE) {
                 safety_stop_zone(st, ch, FAULT_TTL_EXPIRED);
+            }
+        }
+
+        if (cycle->phase == DRY_CYCLE_PREHEAT) {
+            if (cycle->preheat_timeout_s > 0u) cycle->preheat_timeout_s--;
+            if (z->sensor_ok && z->aht_valid && z->temp_c >= z->target_c - 1.0f) {
+                if (cycle->target_stable_s < DRY_PREHEAT_STABLE_S) {
+                    cycle->target_stable_s++;
+                }
+            } else {
+                cycle->target_stable_s = 0u;
+            }
+
+            if (cycle->target_stable_s >= DRY_PREHEAT_STABLE_S) {
+                cycle->phase = DRY_CYCLE_TIMED;
+                cycle->remaining_s = cycle->duration_s;
+            } else if (cycle->preheat_timeout_s == 0u) {
+                safety_stop_zone(st, ch, FAULT_PREHEAT_TIMEOUT);
+                continue;
+            }
+        } else if (cycle->phase == DRY_CYCLE_TIMED) {
+            if (cycle->remaining_s > 0u) cycle->remaining_s--;
+            if (cycle->remaining_s == 0u) {
+                if (cycle->rh_finish_enabled) {
+                    cycle->phase = DRY_CYCLE_RH_FINISH;
+                    cycle->rh_extension_remaining_s = RH_FINISH_MAX_EXTRA_S;
+                    cycle->rh_stable_s = 0u;
+                } else {
+                    safety_stop_zone(st, ch, FAULT_NONE);
+                    continue;
+                }
+            }
+        } else if (cycle->phase == DRY_CYCLE_RH_FINISH) {
+            if (z->rh_valid && z->rh_pct <= cycle->rh_target_pct) {
+                if (cycle->rh_stable_s < RH_FINISH_STABLE_S) cycle->rh_stable_s++;
+            } else {
+                cycle->rh_stable_s = 0u;
+            }
+
+            if (cycle->rh_stable_s >= RH_FINISH_STABLE_S) {
+                safety_stop_zone(st, ch, FAULT_NONE);
+                continue;
+            }
+
+            if (cycle->rh_extension_remaining_s > 0u) {
+                cycle->rh_extension_remaining_s--;
+            }
+            if (cycle->rh_extension_remaining_s == 0u) {
+                safety_stop_zone(st, ch, FAULT_RH_TIMEOUT);
+                continue;
             }
         }
     }
@@ -430,8 +717,11 @@ void safety_tick_1s(dryer_state_t *st) {
         s_pid_div = 0u;
         for (uint8_t ch = 0u; ch < 2u; ch++) {
             zone_state_t *z = &st->z[ch];
-            if (!z->sensor_ok || z->ntc_overtemp || z->temp_c >= s_hard_cutoff_c ||
-                z->target_c <= 1.0f || z->ttl_remaining_s == 0u) {
+            dry_cycle_state_t *cycle = &st->cycle[ch];
+            if (!z->sensor_ok || !z->aht_valid || z->ntc_overtemp ||
+                z->raw_temp_c >= s_hard_cutoff_c ||
+                z->target_c <= 1.0f ||
+                (z->ttl_remaining_s == 0u && cycle->phase == DRY_CYCLE_IDLE)) {
                 pid_reset(&s_pid[ch]);
                 continue;
             }
@@ -453,6 +743,7 @@ void safety_tick_1s(dryer_state_t *st) {
 }
 
 void safety_evaluate(dryer_state_t *st, uint32_t now_ms) {
+    st->now_ms = now_ms;
     if (!st->ntc_armed && (now_ms - st->boot_ms) >= NTC_ARM_DELAY_MS) {
         st->ntc_armed = true;
     }
@@ -471,33 +762,47 @@ void safety_evaluate(dryer_state_t *st, uint32_t now_ms) {
     for (uint8_t ch = 0u; ch < 2u; ch++) {
         zone_state_t *z = &st->z[ch];
 
-        if (!z->sensor_ok) {
+        if (!z->sensor_ok || !z->aht_valid) {
+            safety_stop_zone(st, ch,
+                             st->ntc_armed ? FAULT_SENSOR : FAULT_NONE);
+            continue;
+        }
+
+        if (z->fault == FAULT_SENSOR) {
+            z->fault = FAULT_NONE;
+        }
+
+        if (z->ntc_overtemp || z->raw_temp_c >= s_hard_cutoff_c) {
+            safety_stop_zone(st, ch, FAULT_OVERTEMP);
+            continue;
+        }
+
+        if (z->fault == FAULT_HEATER_STUCK_ON) {
             z->ptc_on = false;
-            z->target_c = 0.0f;
-            z->ttl_remaining_s = 0u;
-            z->fault = st->ntc_armed ? FAULT_SENSOR : FAULT_NONE;
+            (void)fan_update(st, ch, now_ms, false);
             pid_reset(&s_pid[ch]);
             continue;
         }
 
-        if (z->ntc_overtemp || z->temp_c >= s_hard_cutoff_c) {
-            z->ptc_on = false;
-            z->target_c = 0.0f;
-            z->ttl_remaining_s = 0u;
-            z->fault = FAULT_OVERTEMP;
-            pid_reset(&s_pid[ch]);
-            continue;
-        }
-
-        if (z->target_c <= 1.0f || z->ttl_remaining_s == 0u) {
+        bool active = zone_is_active(st, ch);
+        bool fan_ready = fan_update(st, ch, now_ms, active);
+        if (!active) {
             z->ptc_on = false;
             pid_reset(&s_pid[ch]);
-            continue;
+        } else {
+            /* A fan lead-in prevents the heater output before airflow is requested. */
+            uint32_t on_ms = (uint32_t)s_pid[ch].pwm * 2u;
+            z->ptc_on = fan_ready && on_ms > 0u && win_pos < on_ms;
         }
 
-        /* 2000ms softwarove PWM okno: pwm 0..800 -> 0..1600 ms ON */
-        uint32_t on_ms = (uint32_t)s_pid[ch].pwm * 2u;
-        z->ptc_on = (on_ms > 0u && win_pos < on_ms);
+        fault_code_t guard_fault = heater_guard_check(st, ch, now_ms,
+                                                       active, fan_ready);
+        if (guard_fault != FAULT_NONE) {
+            if (guard_fault == FAULT_HEATER_STUCK_ON) {
+                s_guard[ch].fan_latched = true;
+            }
+            safety_stop_zone(st, ch, guard_fault);
+        }
     }
 
     zone_apply_outputs(st);

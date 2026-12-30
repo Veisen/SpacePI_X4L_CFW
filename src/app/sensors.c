@@ -1,5 +1,6 @@
 #include "sensors.h"
 #include "dryer_config.h"
+#include <math.h>
 
 #define NTC_LUT_LEN 166u /* 0xA6: -15 °C (idx 0) .. +150 °C (idx 165), 100k NTC */
 
@@ -108,11 +109,22 @@ void sensors_poll(dryer_state_t *st) {
         z->sensor_ok    = (d != NTC_FAULT_RAW);
 
         float aht_t = 0.0f, aht_rh = 0.0f;
-        if (hw_aht20_get_ch(ch, &aht_t, &aht_rh)) {
-            z->temp_c = aht_t;
-            z->rh_pct = aht_rh;
+        z->aht_valid = hw_aht20_get_ch(ch, &aht_t, &aht_rh) &&
+                       isfinite(aht_t) && isfinite(aht_rh);
+        if (z->aht_valid) {
+            z->raw_temp_c = aht_t;
+            z->temp_c = aht_t + st->sensor_temp_offset_c[ch];
+            float corrected_rh = aht_rh + st->sensor_rh_offset_pct[ch];
+            if (corrected_rh < 0.0f) corrected_rh = 0.0f;
+            if (corrected_rh > 100.0f) corrected_rh = 100.0f;
+            z->rh_pct = corrected_rh;
+            z->rh_valid = true;
         } else if (z->sensor_ok) {
-            z->temp_c = (float)d * 0.1f;
+            z->raw_temp_c = (float)d * 0.1f;
+            z->temp_c = z->raw_temp_c;
+            z->rh_valid = false;
+        } else {
+            z->rh_valid = false;
         }
     }
 }
