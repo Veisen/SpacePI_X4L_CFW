@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+"""Flash or back up Space Pi X4L firmware using OpenOCD and esptool."""
+
+import argparse
+import hashlib
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from typing import Optional, Sequence, Tuple
+
+
+class ToolError(RuntimeError):
+    pass
+
+
+def print_command(command: Sequence[str]) -> None:
+    print("$ " + shlex.join(command))
+
+
+def confirm(prompt: str, expected: str) -> None:
+    answer = input("{} Type {} to continue: ".format(prompt, expected))
+    if answer != expected:
+        raise ToolError("Cancelled; safety confirmation did not match.")
+
+
+def platformio_core_dirs() -> Sequence[Path]:
+    candidates = []
+    for variable in ("PLATFORMIO_CORE_DIR", "PLATFORMIO_HOME"):
+        value = os.environ.get(variable)
+        if value:
+            candidates.append(Path(value).expanduser())
+
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "platformio", "system", "info"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        result = None
+    if result and result.returncode == 0:
+        match = re.search(
+            r"(?mi)^PlatformIO Core Directory\s+(.+?)\s*$",
+            result.stdout + result.stderr,
+        )
+        if match:
+            candidates.append(Path(match.group(1).strip()))
+
+    candidates.append(Path.home() / ".platformio")
+    unique = []
+    for candidate in candidates:
+        resolved = candidate.expanduser()
+        if resolved not in unique:
+            unique.append(resolved)
+    return unique
+
+
+def find_openocd(explicit_path: Optional[str]) -> Tuple[str, Optional[Path]]:
+    configured = explicit_path or os.environ.get("OPENOCD")
+    executable = None
+    if configured:
+        executable = shutil.which(configured)
+        if executable is None and Path(configured).is_file():
+            executable = str(Path(configured).resolve())
+        if executable is None:
+            raise ToolError("OpenOCD executable was not found: {}".format(configured))
+    else:
+        executable = shutil.which("openocd")
+
+    scripts_value = os.environ.get("OPENOCD_SCRIPTS")
+    scripts = Path(scripts_value).expanduser() if scripts_value else None
+    if executable is None:
+        for core_dir in platformio_core_dirs():
+            package_dirs = core_dir / "packages"
+            candidates = sorted(package_dirs.glob("tool-openocd*/bin/openocd*"))
+            if candidates:
+                executable = str(candidates[0])
+                package_root = candidates[0].parent.parent
+                candidate_scripts = package_root / "openocd" / "scripts"
+                if not scripts and candidate_scripts.is_dir():
+                    scripts = candidate_scripts
+                break
+
+    if executable is None:
+        raise ToolError(
+            "OpenOCD was not found. Install it, add it to PATH, set OPENOCD, "
+            "or pass --openocd."
+        )
+
+    if not scripts:
+        executable_path = Path(executable)
+        executable_dir = executable_path.parent
+        script_candidates = (
+            executable_dir.parent / "openocd" / "scripts",
+            executable_dir / "scripts",
+            executable_dir.parent / "share" / "openocd" / "scripts",
+        )
+        scripts = next((path for path in script_candidates if path.is_dir()), None)
+
+    if scripts and not scripts.is_dir():
+        raise ToolError("OpenOCD scripts directory does not exist: {}".format(scripts))
+    return executable, scripts
+
+
+def tcl_path(path: Path) -> str:
+    normalized = path.resolve().as_posix()
+    if "{" in normalized or "}" in normalized:
+        raise ToolError("OpenOCD file paths cannot contain braces: {}".format(path))
+    return "{{{}}}".format(normalized)
+
+
+def openocd_command(
+    executable: str,
+    scripts: Optional[Path],
+    commands: Sequence[str],
+    under_reset: bool = False,
+) -> Sequence[str]:
+    result = [executable]
+    if scripts:
+        result.extend(["-s", str(scripts)])
+    result.extend(
+        [
+            "-f",
+            "interface/stlink-hla.cfg",
+            "-c",
+            "transport select hla_swd",
+            "-c",
+            "set CPUTAPID 0",
+            "-c",
+            "set FLASH_SIZE 0x40000",
+            "-f",
+            "target/stm32f1x.cfg",
+            "-c",
+            "adapter speed 1000",
+        ]
+    )
+    if under_reset:
+        result.extend(
+            ["-c", "reset_config srst_only srst_nogate connect_assert_srst"]
+        )
+    result.extend(["-c", "init"])
+    for command in commands:
+        result.extend(["-c", command])
+    result.extend(["-c", "shutdown"])
+    return result
+
+
+def run_openocd(
+    executable: str,
+    scripts: Optional[Path],
+    commands: Sequence[str],
+    under_reset: bool = False,
+) -> subprocess.CompletedProcess:
+    command = openocd_command(executable, scripts, commands, under_reset)
+    try:
+        return subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise ToolError("OpenOCD timed out while communicating with the target.") from error
+
+
+def print_process_output(result: subprocess.CompletedProcess) -> None:
+    if result.stdout:
+        print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
+    if result.stderr:
+        print(result.stderr, end="" if result.stderr.endswith("\n") else "\n", file=sys.stderr)
+
+
+def file_hash(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def flash_gd32(args: argparse.Namespace) -> int:
+    firmware = args.firmware.resolve()
+    if not firmware.is_file() or firmware.name.lower() != "gd32_full_flash.bin":
+        raise ToolError("Expected a file named gd32_full_flash.bin.")
+    if not 8192 < firmware.stat().st_size <= 131072:
+        raise ToolError("Unexpected GD32 image size: {} bytes.".format(firmware.stat().st_size))
+    print("Firmware: {}".format(firmware))
+    print("Size:     {} bytes".format(firmware.stat().st_size))
+    print("SHA-256:  {}".format(file_hash(firmware)))
+
+    executable = "openocd"
+    scripts = None
+    if not args.dry_run:
+        executable, scripts = find_openocd(args.openocd)
+        confirm(
+            "Ensure the dryer is unplugged from mains before SWD programming.",
+            "UNPLUGGED",
+        )
+
+    command = openocd_command(
+        executable,
+        scripts,
+        ["program {} 0x08000000 verify reset".format(tcl_path(firmware))],
+    )
+    print_command(command)
+    if args.dry_run:
+        return 0
+
+    result = run_openocd(
+        executable,
+        scripts,
+        ["program {} 0x08000000 verify reset".format(tcl_path(firmware))],
+    )
+    print_process_output(result)
+    if result.returncode != 0 or "Verified OK" not in result.stdout + result.stderr:
+        raise ToolError("OpenOCD programming or verification failed.")
+    print("GD32 programming and verification completed successfully.")
+    return 0
+
+
+def openocd_word(output: str, address: int) -> Optional[int]:
+    match = re.search(
+        r"(?im)0x{:08x}:\s+([0-9a-f]{{8}})".format(address),
+        output,
+    )
+    if not match:
+        return None
+    return int(match.group(1), 16)
+
+
+def gd32_info(
+    executable: str, scripts: Optional[Path]
+) -> Tuple[int, int, int, bool]:
+    commands = [
+        "mdw 0xE0042000",
+        "mdw 0x1FFFF7E0",
+        "mdw 0x4002201C",
+    ]
+    result = run_openocd(executable, scripts, commands)
+    under_reset = False
+    id_code = openocd_word(result.stdout + result.stderr, 0xE0042000)
+    if id_code is None:
+        print("SWD connection without reset failed; retrying under reset.")
+        result = run_openocd(executable, scripts, commands, under_reset=True)
+        under_reset = True
+        id_code = openocd_word(result.stdout + result.stderr, 0xE0042000)
+    output = result.stdout + result.stderr
+    if result.returncode != 0 or id_code is None:
+        print_process_output(result)
+        raise ToolError("Could not read the GD32 IDCODE. Check SWD wiring and power.")
+
+    size_word = openocd_word(output, 0x1FFFF7E0)
+    option_status = openocd_word(output, 0x4002201C)
+    if size_word is None or option_status is None:
+        print_process_output(result)
+        raise ToolError("Could not read flash size or protection status.")
+    flash_kb = size_word & 0xFFFF
+    if not 0 < flash_kb <= 512:
+        raise ToolError("Unexpected flash size reported by target: {} KB.".format(flash_kb))
+    return id_code, flash_kb, option_status, under_reset
+
+
+def backup_gd32(args: argparse.Namespace) -> int:
+    output_dir = args.output_dir.resolve()
+    executable = "openocd"
+    scripts = None
+    if not args.dry_run:
+        executable, scripts = find_openocd(args.openocd)
+        confirm(
+            "Disconnect the dryer from mains before connecting the ST-Link.",
+            "UNPLUGGED",
+        )
+
+    if args.dry_run:
+        print("Would read the GD32 flash twice and save matching data under {}.".format(output_dir))
+        return 0
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    id_code, flash_kb, option_status, under_reset = gd32_info(executable, scripts)
+    if option_status & 0x2:
+        raise ToolError("Read protection is active; no protection settings were changed.")
+
+    flash_size = flash_kb * 1024
+    with tempfile.TemporaryDirectory(prefix=".gd32-read-", dir=str(output_dir)) as temp_name:
+        temp_dir = Path(temp_name)
+        read_paths = [temp_dir / "read1.bin", temp_dir / "read2.bin"]
+        for index, read_path in enumerate(read_paths, start=1):
+            command = "dump_image {} 0x08000000 {}".format(
+                tcl_path(read_path), flash_size
+            )
+            result = run_openocd(
+                executable,
+                scripts,
+                [command],
+                under_reset=under_reset,
+            )
+            if result.returncode != 0 or not read_path.is_file():
+                print_process_output(result)
+                raise ToolError("GD32 flash read {} failed.".format(index))
+            if read_path.stat().st_size != flash_size:
+                raise ToolError("GD32 flash read {} was incomplete.".format(index))
+            print("Read {}: {} bytes, SHA-256 {}".format(index, flash_size, file_hash(read_path)))
+
+        hash1, hash2 = file_hash(read_paths[0]), file_hash(read_paths[1])
+        if hash1 != hash2:
+            raise ToolError("The two reads differ; no backup was saved.")
+
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        backup_path = output_dir / "gd32f303cb-flash-{}KB-{}.bin".format(
+            flash_kb, timestamp
+        )
+        shutil.move(str(read_paths[0]), str(backup_path))
+        backup_path.with_suffix(backup_path.suffix + ".sha256").write_text(
+            "{}  {}\n".format(hash1, backup_path.name),
+            encoding="ascii",
+        )
+
+    print("GD32 IDCODE: 0x{:08x}".format(id_code))
+    print("Saved verified backup: {}".format(backup_path))
+    print("SHA-256: {}".format(hash1))
+    return 0
+
+
+def esptool_command(args: argparse.Namespace, images: Sequence[Tuple[str, Path]]) -> Sequence[str]:
+    command = [
+        sys.executable,
+        "-m",
+        "platformio",
+        "pkg",
+        "exec",
+        "-p",
+        "tool-esptoolpy",
+        "--",
+        "esptool.py",
+        "--chip",
+        "esp32c3",
+        "--port",
+        args.port,
+        "--baud",
+        str(args.baud),
+        "--before",
+        "default_reset",
+        "--after",
+        "hard_reset",
+        "write_flash",
+        "-z",
+        "--verify",
+        "--flash_mode",
+        "dio",
+        "--flash_freq",
+        "80m",
+        "--flash_size",
+        "detect",
+    ]
+    for address, path in images:
+        command.extend([address, str(path)])
+    return command
+
+
+def flash_esp32(args: argparse.Namespace) -> int:
+    firmware_dir = args.directory.resolve()
+    if not firmware_dir.is_dir():
+        raise ToolError("Firmware directory does not exist: {}".format(firmware_dir))
+
+    specs = (
+        ("esp32c3_bootloader.bin", "0x0000", 0x8000),
+        ("esp32c3_partitions.bin", "0x8000", 0x1000),
+        ("esp32c3_boot_app0.bin", "0xe000", 0x2000),
+        ("spacepi_x4l_esp32_ota.bin", "0x10000", 0x1E0000),
+    )
+    images = []
+    for name, address, maximum_size in specs:
+        path = firmware_dir / name
+        if not path.is_file():
+            raise ToolError("Required ESP32 image is missing: {}".format(path))
+        size = path.stat().st_size
+        if not 0 < size <= maximum_size:
+            raise ToolError("Unexpected size for {}: {} bytes.".format(name, size))
+        print(
+            "{}  {}  {} bytes  SHA-256 {}".format(
+                address, name, size, file_hash(path)
+            )
+        )
+        images.append((address, path))
+
+    command = esptool_command(args, images)
+    print_command(command)
+    if args.dry_run:
+        return 0
+    confirm(
+        "Ensure USB is the only power source for the ESP32; do not connect dryer 5 V.",
+        "USB-ONLY",
+    )
+    try:
+        result = subprocess.run(command, check=False, timeout=600)
+    except FileNotFoundError as error:
+        raise ToolError(
+            "Python or PlatformIO was not found. Install PlatformIO and tool-esptoolpy."
+        ) from error
+    except subprocess.TimeoutExpired as error:
+        raise ToolError("ESP32 flashing timed out.") from error
+    if result.returncode != 0:
+        raise ToolError("esptool/PlatformIO failed with exit code {}.".format(result.returncode))
+    print("ESP32-C3 programming and verification completed successfully.")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="operation", required=True)
+
+    esp = subparsers.add_parser("esp32", help="flash ESP32-C3 from Actions artifacts")
+    esp.add_argument("--directory", type=Path, required=True)
+    esp.add_argument("--port", required=True, help="serial port, e.g. COM5 or /dev/ttyUSB0")
+    esp.add_argument("--baud", type=int, default=460800)
+    esp.add_argument("--dry-run", action="store_true")
+    esp.set_defaults(handler=flash_esp32)
+
+    gd32 = subparsers.add_parser("gd32", help="flash the GD32 combined image over SWD")
+    gd32.add_argument("--firmware", type=Path, required=True)
+    gd32.add_argument("--openocd")
+    gd32.add_argument("--dry-run", action="store_true")
+    gd32.set_defaults(handler=flash_gd32)
+
+    backup = subparsers.add_parser("backup", help="read and verify a GD32 flash backup")
+    backup.add_argument("--output-dir", type=Path, default=Path("backup"))
+    backup.add_argument("--openocd")
+    backup.add_argument("--dry-run", action="store_true")
+    backup.set_defaults(handler=backup_gd32)
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.handler(args)
+    except (OSError, ToolError, ValueError) as error:
+        print("Error: {}".format(error), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

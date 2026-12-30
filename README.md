@@ -51,9 +51,51 @@ On the documented `Dryer_Pro_V14` board, the 5 V rail is produced by an AMS1117 
 
 ### 1. First-Time Flash (ST-Link + USB-C)
 
-1. Download `gd32_full_flash.bin` and `spacepi_x4l_esp32_ota.bin` from the [Releases](../../releases) page.
+1. Download the firmware artifacts from the [Releases](../../releases) page or the GitHub Actions artifact.
 2. Flash **`gd32_full_flash.bin`** to the GD32F303CB at address **`0x08000000`** using an ST-Link (this image already combines the 8 KB bootloader at `0x08000000` and the application at `0x08002000`).
-3. Flash the ESP32-C3 Super Mini via USB-C using PlatformIO (`pio run -e esp32c3_supermini -t upload`).
+3. Extract the ESP32 component files and flash the ESP32-C3 Super Mini via USB-C using the script below.
+
+On Windows, the GD32 image can be flashed and verified over SWD with the provided PowerShell script. Download and extract the `gd32_full_flash.bin` artifact from GitHub Actions (or a Release), then run:
+
+```powershell
+.\tools\Flash-GD32.ps1 -FirmwarePath .\gd32_full_flash.bin -WhatIf
+.\tools\Flash-GD32.ps1 -FirmwarePath .\gd32_full_flash.bin
+```
+
+The first command only previews the operation. The second requires OpenOCD and a connected ST-Link over SWD; it programs at `0x08000000`, verifies the image, then resets the target. It does not build firmware locally. If OpenOCD is not installed, it can be installed with `python -m platformio pkg install -g -t platformio/tool-openocd`. The script requires confirmation that the dryer is disconnected from mains before programming.
+
+To make a read-only backup of the GD32 flash, run:
+
+```powershell
+.\tools\Backup-GD32.ps1 -WhatIf
+.\tools\Backup-GD32.ps1
+```
+
+The script reads flash twice, compares the SHA-256 hashes, and only saves the image if both reads match. Backups and their checksum files are stored under `backup/`, which is ignored by Git. It refuses to read when protection is active and never changes protection settings. Disconnect the dryer from mains before connecting the ST-Link; the script may retry the connection under reset if a normal SWD connection fails.
+
+To flash the ESP32-C3 from the extracted Actions artifact, identify its serial port (for example `COM5`) and run:
+
+```powershell
+.\tools\Flash-ESP32.ps1 -FirmwareDirectory .\release -Port COM5 -WhatIf
+.\tools\Flash-ESP32.ps1 -FirmwareDirectory .\release -Port COM5
+```
+
+The script writes the bootloader, partition table, `boot_app0`, and application at the same offsets PlatformIO uses, and asks esptool to verify the writes. It does not erase the entire flash, so the NVS data partition is not deliberately erased. The `spacepi_x4l_esp32_ota.bin` file is the application image at `0x10000`; do not flash it alone at address `0x0000`. The script requires Python with PlatformIO and its `tool-esptoolpy` package; install the package if needed with `python -m platformio pkg install -g -t platformio/tool-esptoolpy`. Do not connect USB power while the ESP32 is also powered from the dryer 5 V rail.
+
+### Cross-platform Python CLI
+
+The same operations are also available through `tools/flash.py` on Windows, Linux, and macOS. The CLI itself uses Python 3.8+ and the standard library. ESP32 flashing additionally requires PlatformIO and its `tool-esptoolpy` package (see the install command above); GD32 operations require OpenOCD, which can be installed with `python -m platformio pkg install -g -t platformio/tool-openocd`:
+
+```shell
+python tools/flash.py esp32 --directory ./release --port COM5 --dry-run
+python tools/flash.py esp32 --directory ./release --port COM5
+python tools/flash.py gd32 --firmware ./gd32_full_flash.bin --dry-run
+python tools/flash.py gd32 --firmware ./gd32_full_flash.bin
+python tools/flash.py backup --dry-run
+python tools/flash.py backup
+```
+
+On Linux, use the serial device path for `--port`, for example `/dev/ttyUSB0`. OpenOCD can be selected with `--openocd` or the `OPENOCD` environment variable. The PowerShell scripts remain available as Windows alternatives.
 
 ### 2. Future Updates (All-in-One Wi-Fi OTA)
 

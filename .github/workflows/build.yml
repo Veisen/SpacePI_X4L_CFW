@@ -65,6 +65,11 @@ jobs:
           cp .pio/build/gd32f303cb_boot/firmware.bin release/gd32_bootloader.bin
           cp .pio/build/gd32f303cb_app/firmware.bin release/gd32_app.bin
           cp .pio/build/esp32c3_supermini/firmware.bin release/spacepi_x4l_esp32_ota.bin
+          cp .pio/build/esp32c3_supermini/bootloader.bin release/esp32c3_bootloader.bin
+          cp .pio/build/esp32c3_supermini/partitions.bin release/esp32c3_partitions.bin
+          BOOT_APP0="$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
+          test -f "$BOOT_APP0" || { echo "::error::boot_app0.bin not found: $BOOT_APP0"; exit 1; }
+          cp "$BOOT_APP0" release/esp32c3_boot_app0.bin
 
           # Merge bootloader (0x08000000, padded to 8 KB with 0xFF) + app (0x08002000)
           python3 - <<'EOF'
@@ -91,6 +96,9 @@ jobs:
         with:
           files: |
             release/spacepi_x4l_esp32_ota.bin
+            release/esp32c3_bootloader.bin
+            release/esp32c3_partitions.bin
+            release/esp32c3_boot_app0.bin
             release/gd32_full_flash.bin
             release/gd32_bootloader.bin
             release/gd32_app.bin

@@ -18,6 +18,7 @@ release/
 .vscode/ipch
 
 # Backups & OS junk
+/backup/
 *.bak
 *- kopie.*
 *~
