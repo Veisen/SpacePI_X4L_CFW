@@ -1,134 +1,183 @@
-# Creality Space Pi X4L – Custom Firmware (GD32 + ESP32-C3)
+# Space Pi X4L Custom Firmware
 
-Open-source, local-first custom firmware for the **Creality Space Pi X4L** filament dryer (mainboard with **GD32F303CB**), paired with an **ESP32-C3 Super Mini** for Wi-Fi, Web UI, MQTT, Auto-Dry, and one-click All-in-One OTA updates.
+[![Build and release](https://github.com/Veisen/SpacePI_X4L_CFW/actions/workflows/build.yml/badge.svg)](https://github.com/Veisen/SpacePI_X4L_CFW/actions/workflows/build.yml)
+[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
-> **Hardware Compatibility Notice:**  
-> This firmware is strictly for the **Space Pi X4L** based on the **GD32F303CB** (ARM Cortex-M4) MCU.  
-> Older **Space Pi / Space Pi Plus (X2, DB-04)** models use an **STC32 (8051)** microcontroller and are **not supported**.
+Local-first custom firmware for the **Creality Space Pi X4L**: a GD32F303CB controller paired with an ESP32-C3 Super Mini for Wi-Fi, web control, MQTT, and firmware updates.
 
----
+> **Compatibility:** This project is for the Space Pi X4L with a **GD32F303CB**. Space Pi / Space Pi Plus X2 and DB-04 models use an STC32 and are not supported.
+>
+> **Mains warning:** Disconnect the dryer from mains before opening it or connecting an ST-Link. Never power the ESP32 over USB while it is also connected to the dryer's 5 V rail.
 
-## Features
+## Contents
 
-- **Independent L/R Chamber Control:** Separate temperature targets (up to 70 °C), timers, presets, and local button controls.
-- **Hardware Safety on GD32:** Independent watchdog, 85 °C hard chamber cutoff, and 140 °C NTC overtemp protection. An active drying cycle continues if the ESP32 link is lost. During active heating, the GD32 commands the fan on and delays heater output for three seconds; after heating, it runs the fan for at least 60 seconds and until the NTC is at or below 45 °C (15-minute maximum).
-- **Preheat and RH Finish:** The drying timer starts after the target temperature has been stable for 30 seconds. Optionally continue drying until humidity is at or below the selected threshold for five minutes, with a four-hour extension limit.
-- **Programmable Filament Presets:** Configure up to 12 named profiles online with temperature, minimum time, and optional RH finish. Four built-in profiles remain available when the ESP32 link is absent.
-- **Celsius / Fahrenheit (`°C` / `°F`):** Switchable display units via UART (`UNIT C` / `UNIT F`).
-- **ESP32-C3 Web UI & Setup Wizard:** Built-in captive portal AP (`Filament-Dryer-Setup`) for Wi-Fi & MQTT configuration, live status dashboard, and humidity-triggered **Auto-Dry**.
-- **All-in-One OTA Updates:** A custom 8 KB UART bootloader on the GD32 allows the ESP32-C3 to embed and automatically flash the GD32 firmware over UART whenever a new release is uploaded via `/update`.
+- [Architecture](#architecture)
+- [Features and safety](#features-and-safety)
+- [Wiring](#wiring)
+- [Flash and update](#flash-and-update)
+- [Optional Klipper and Moonraker integration](#optional-klipper-and-moonraker-integration)
+- [Build and releases](#build-and-releases)
+- [License](#license)
 
-### Drying Cycle Controls
+## Architecture
 
-- The optional RH finish can be enabled in the web UI or from the physical LCD controls. Its target is adjustable from 5% to 60% RH; the default is 20%.
-- LCD preset selection uses the existing **SET → preset → + / -** controls; a long press starts the selected profile. Online, the number of profiles follows the saved Web UI count (up to 12); without ESP32, the four built-in profiles are restored. Profile changes affect future starts, not an already-running cycle.
-- Configure profile names (1–6 letters/digits), temperature, duration, and optional RH finish in **Programovatelné profily** in the Web UI. The small segmented LCD displays the short label using approximate 7-segment letter shapes.
-- Per-chamber AHT20 calibration is available in the web UI and through HTTP/MQTT. Temperature correction is limited to ±5 °C and RH correction to ±15 percentage points; both default to zero. Corrections affect normal readings and control, not raw overtemperature protection. Values are stored in ESP32 NVS and reapplied to the GD32 over UART.
-- On the LCD, press **SET** to cycle through temperature, time, preset, RH finish on/off, and RH target. Use **+ / -** to change the selected value; the RH options are identified by `RH ON`, `RH OFF`, and `RH SET`.
-- While the GD32 is preheating, the LCD shows `PRE` and blinks the heater indicator. The selected minimum drying time begins only after the target temperature remains stable for 30 seconds.
-- If either the chamber AHT20 or heater NTC becomes invalid, that chamber stops heating and reports a sensor fault; it does not automatically resume when the sensor recovers.
-- The GD32 reports a no-rise fault if NTC temperature fails to rise by 3 °C during three minutes of sustained heater demand above 50%. It also latches a suspected stuck-heater fault if the NTC rises more than 10 °C from its off-state minimum and exceeds 60 °C; inspect the heater switching hardware before resetting the controller. Fan control checks only the commanded output, not actual fan rotation or airflow.
-- After that minimum time, enabled RH finish continues for up to four hours and completes when the RH target is met continuously for five minutes. If the RH sensor is unavailable or the target is not reached before the extension limit, the cycle stops with a fault.
-- HTTP calibration example: `POST /api/cal?zone=L&temp_offset=1.2&rh_offset=-3.0`. MQTT uses `<mqtt_base>/L/cal/set` with payload `1.2,-3.0` (or `R` for the other chamber). The values are also included in the `/api/status` and `<mqtt_base>/status` JSON.
-- HTTP preset configuration: `GET /api/presets`, then `POST /api/preset_count?count=6` and `POST /api/preset?slot=4&label=NYLON&target=65&minutes=360&rh_finish=1&rh_target=20`. MQTT uses `<mqtt_base>/preset/count/set` (count) and the zero-based `<mqtt_base>/preset/4/set` with payload `NYLON,65,360,1,20`; profile data is published retained on `<mqtt_base>/presets`.
+```mermaid
+flowchart LR
+    subgraph Dryer["Space Pi X4L"]
+        Sensors["2x AHT20<br/>2x heater NTC"] --> MCU["GD32F303CB<br/>bootloader + control app"]
+        LocalUI["Buttons + LCD"] <--> MCU
+        MCU --> Outputs["2x PTC heaters<br/>2x fans"]
+        MCU <-->|"UART 115200"| ESP["ESP32-C3"]
+        ESP -->| "MCU firmware update over UART" | MCU
+    end
 
----
+    Browser["Browser / Web UI"] <-->|"Wi-Fi / HTTP"| ESP
+    Broker["MQTT broker"] <-->|"Wi-Fi / MQTT"| ESP
+    Klipper["Klipper + Moonraker<br/>(optional)"] <-->|"HTTP API"| ESP
 
-## Wiring (GD32 ↔ ESP32-C3 Super Mini)
+    STLink["ST-Link + OpenOCD"] -->|"SWD"| MCU
+    USB["USB + esptool"] --> ESP
+    Actions["GitHub Actions"] --> Releases["Firmware release assets"]
+```
+
+| Component | Responsibility |
+| --- | --- |
+| **GD32F303CB** | Reads both AHT20 and NTC sensors, controls the heaters and fans, runs local buttons/LCD and drying cycles, and enforces the device-side safety limits. An already-running cycle continues if the ESP32 connection is lost. |
+| **ESP32-C3** | Provides Wi-Fi setup, web UI, HTTP and MQTT APIs, stores network/profile/calibration settings in NVS, runs humidity-triggered automation, and can update the GD32 through its UART bootloader. |
+| **Klipper / Moonraker** | Optional host integration. Klipper reads status and exposes chamber controls; Moonraker forwards G-code remote methods to the ESP32 HTTP API. |
+| **Tools / Actions** | `tools/` backs up and flashes the controllers. GitHub Actions builds the three firmware targets and packages release binaries. |
+
+The GD32 is the authority for heater outputs and safety. The ESP32 supplies network features and commands; it does not replace the GD32's local control loop.
+
+## Features and safety
+
+- Independent left/right chamber targets, timers, presets, local controls, and status.
+- Default target limit is 70 °C; the firmware's optional high-temperature mode allows up to 90 °C.
+- Preheating completes after the target is stable for 30 seconds. Optional humidity finish requires the RH target to remain satisfied for five minutes and has a four-hour extension limit.
+- Up to 12 user-configured filament profiles. Four built-in profiles are available when the ESP32 is disconnected.
+- Web UI setup wizard creates the `Filament-Dryer-Setup` access point. The dashboard provides status, calibration, profiles, and humidity-based Auto-Dry.
+- LCD temperature units can be switched between Celsius and Fahrenheit over UART (`UNIT C` / `UNIT F`).
+- ESP32 OTA uploads can include and automatically flash the matching GD32 application.
+
+### Safety behavior
+
+- GD32 protections include an independent watchdog, an 85 °C chamber cutoff, and 140 °C NTC overtemperature protection.
+- Invalid chamber or NTC sensor readings stop heating for that chamber. Heating does not automatically resume when a sensor recovers.
+- A no-rise fault is reported if the NTC fails to rise by 3 °C during three minutes of sustained heater demand above 50%.
+- A suspected stuck-heater fault is latched if the NTC rises more than 10 °C from its off-state minimum and exceeds 60 °C.
+- The GD32 turns the fan on during heating, delays heater output for three seconds at cycle start, and runs the fan for at least 60 seconds afterward, until the NTC is at or below 45 °C, or for a maximum of 15 minutes.
+- Fan control verifies the commanded output only; it does **not** detect fan rotation or airflow. Inspect the heater switching hardware if a stuck-heater fault occurs.
+
+The RH finish target is adjustable from 5% to 60% RH (default 20%). AHT20 calibration offsets are limited to ±5 °C and ±15 RH percentage points; they affect normal readings and control, not raw NTC overtemperature protection. Calibration and profiles are stored by the ESP32 and sent to the GD32.
+
+### HTTP and MQTT quick reference
+
+The HTTP API is available on the ESP32 on the local network:
+
+```text
+GET  /api/status
+POST /api/set?zone=L&target=60&minutes=240&fan=1
+POST /api/stop?zone=L
+POST /api/auto?zone=L&enable=1&rh=25&target=60&minutes=180
+POST /api/cal?zone=L&temp_offset=1.2&rh_offset=-3.0
+```
+
+Profiles are read with `GET /api/presets`; configure the count with `POST /api/preset_count?count=6`, then set a zero-based slot, for example `POST /api/preset?slot=4&label=NYLON&target=65&minutes=360&rh_finish=1&rh_target=20`.
+
+When MQTT is configured, status is published to `<mqtt_base>/status`. Commands use `<mqtt_base>/L/set` and `<mqtt_base>/R/set`; calibration uses `<mqtt_base>/L/cal/set` with payload `1.2,-3.0`. Profile count uses `<mqtt_base>/preset/count/set`; a profile uses the zero-based topic `<mqtt_base>/preset/4/set` and payload `NYLON,65,360,1,20`.
+
+## Wiring
 
 | GD32F303CB | ESP32-C3 Super Mini | Function |
-| :--- | :--- | :--- |
+| --- | --- | --- |
 | `PB6` (USART0 TX) | `GPIO20` (RX) | UART 115200 8N1 |
 | `PB7` (USART0 RX) | `GPIO21` (TX) | UART 115200 8N1 |
-| `GND` | `GND` | Common Ground |
-| LCD connector `J12` pin 3 (5 V) | `5V` | ESP power; verify voltage on your board revision |
+| `GND` | `GND` | Common ground |
+| LCD connector `J12`, pin 3 | `5V` | ESP32 power; verify the voltage on your board revision |
 
-On the documented `Dryer_Pro_V14` board, the 5 V rail is produced by an AMS1117 from 12 V and is available at J12 pin 3. The linear regulator may become hot when powering the ESP32; monitor it during operation and use a 12 V-to-5 V buck converter if it gets too hot or the 5 V rail sags. Do not connect the ESP32's USB power and dryer 5 V at the same time.
+On the documented `Dryer_Pro_V14` board, J12 pin 3 supplies 5 V through an AMS1117 regulator from 12 V. Monitor the regulator and 5 V rail; use a 12 V-to-5 V buck converter if the regulator overheats or the rail sags.
 
----
+## Flash and update
 
-## Installation
+Download binaries from [GitHub Releases](https://github.com/Veisen/SpacePI_X4L_CFW/releases) or a GitHub Actions artifact. The cross-platform Python CLI can download the latest published release automatically; use `--tag` to select a version or pass local files for offline work.
 
-### 1. First-Time Flash (ST-Link + USB-C)
-
-1. Download the firmware artifacts from the [Releases](../../releases) page or the GitHub Actions artifact.
-2. Before overwriting the GD32, optionally back up its existing flash using the procedure below.
-3. Flash **`gd32_full_flash.bin`** to the GD32F303CB at address **`0x08000000`** using an ST-Link (this image already combines the 8 KB bootloader at `0x08000000` and the application at `0x08002000`).
-4. Extract the ESP32 component files and flash the ESP32-C3 Super Mini via USB-C using the script below.
-
-Before flashing, make a read-only backup of the GD32 flash on Windows:
-
-```powershell
-.\tools\Backup-GD32.ps1 -WhatIf
-.\tools\Backup-GD32.ps1
-```
-
-The script reads flash twice, compares the SHA-256 hashes, and only saves the image if both reads match. Backups and their checksum files are stored under `backup/`, which is ignored by Git. It refuses to read when protection is active and never changes protection settings. Disconnect the dryer from mains before connecting the ST-Link; the script may retry the connection under reset if a normal SWD connection fails.
-
-Then flash and verify the GD32 image over SWD. Download and extract `gd32_full_flash.bin` from GitHub Actions (or a Release), then run:
-
-```powershell
-.\tools\Flash-GD32.ps1 -FirmwarePath .\gd32_full_flash.bin -WhatIf
-.\tools\Flash-GD32.ps1 -FirmwarePath .\gd32_full_flash.bin
-```
-
-The first command only previews the operation. The second requires OpenOCD and a connected ST-Link over SWD; it programs at `0x08000000`, verifies the image, then resets the target. It does not build firmware locally. If OpenOCD is not installed, it can be installed with `python -m platformio pkg install -g -t platformio/tool-openocd`. The script requires confirmation that the dryer is disconnected from mains before programming.
-
-To flash the ESP32-C3 from the extracted Actions artifact, identify its serial port (for example `COM5`) and run:
-
-```powershell
-.\tools\Flash-ESP32.ps1 -FirmwareDirectory .\release -Port COM5 -WhatIf
-.\tools\Flash-ESP32.ps1 -FirmwareDirectory .\release -Port COM5
-```
-
-The script writes the bootloader, partition table, `boot_app0`, and application at the same offsets PlatformIO uses, and asks esptool to verify the writes. It does not erase the entire flash, so the NVS data partition is not deliberately erased. The `spacepi_x4l_esp32_ota.bin` file is the application image at `0x10000`; do not flash it alone at address `0x0000`. The script requires Python with PlatformIO and its `tool-esptoolpy` package; install the package if needed with `python -m platformio pkg install -g -t platformio/tool-esptoolpy`. Do not connect USB power while the ESP32 is also powered from the dryer 5 V rail.
-
-### Cross-platform Python CLI
-
-The same operations are also available through `tools/flash.py` on Windows, Linux, and macOS. If `--directory` or `--firmware` is omitted, the CLI downloads the required binaries from the latest published GitHub Release. Use `--tag vX.Y.Z` to select a specific release, or pass a local directory/image to work offline. `--dry-run` still downloads and checks the images but never programs the device.
+### 1. Back up the GD32 first
 
 ```shell
 python tools/flash.py backup --dry-run
 python tools/flash.py backup
+```
+
+The backup command reads the GD32 flash twice, compares SHA-256 hashes, and saves the image only if they match. It refuses to read protected flash and never changes protection settings. Backups and checksum files are stored under the Git-ignored `backup/` directory.
+
+### 2. Flash the GD32 over SWD
+
+```shell
 python tools/flash.py gd32 --dry-run
 python tools/flash.py gd32
-python tools/flash.py gd32 --tag v1.2.3
-python tools/flash.py gd32 --firmware ./gd32_full_flash.bin
+```
+
+This programs and verifies `gd32_full_flash.bin` at `0x08000000`. The image contains the 8 KB bootloader followed by the application at `0x08002000`. The actual flash operation requires a connected ST-Link, OpenOCD, and confirmation that the dryer is disconnected from mains. It does not build firmware locally.
+
+### 3. Flash the ESP32 over USB
+
+```shell
 python tools/flash.py esp32 --port COM5 --dry-run
 python tools/flash.py esp32 --port COM5
-python tools/flash.py esp32 --tag v1.2.3 --port COM5
-python tools/flash.py esp32 --directory ./release --port COM5
 ```
 
-The CLI itself uses Python 3.8+ and the standard library. It does not install PlatformIO, OpenOCD, or esptool automatically: ESP32 flashing requires PlatformIO and its `tool-esptoolpy` package (see the install command above), while GD32 operations require OpenOCD, which can be installed with `python -m platformio pkg install -g -t platformio/tool-openocd`. The CLI can locate an existing OpenOCD on `PATH`, in the PlatformIO package directory, or via `--openocd` / `OPENOCD`. On Linux, use the serial device path for `--port`, for example `/dev/ttyUSB0`.
+Replace `COM5` with the ESP32 serial port (for example, `/dev/ttyUSB0` on Linux). The CLI writes the bootloader, partition table, `boot_app0`, and application at PlatformIO's offsets and verifies the writes. It does not deliberately erase the NVS data partition. `spacepi_x4l_esp32_ota.bin` is the application image at `0x10000`; do not flash it alone at address `0x0000`.
 
-For private repositories, authenticate with `gh auth login` or set `GH_TOKEN` / `GITHUB_TOKEN` to a token with repository read access. The tool uses the token only for GitHub requests and does not print it. Automatic download requires a published GitHub Release; the Actions workflow publishes one when a `v*` tag is pushed. The PowerShell scripts remain available as Windows alternatives and continue to use local extracted artifacts.
+The CLI requires Python 3.8+ and the standard library. It does not install its external flashing tools:
 
-### 2. Future Updates (All-in-One Wi-Fi OTA)
+- ESP32: PlatformIO and `tool-esptoolpy` (`python -m platformio pkg install -g -t platformio/tool-esptoolpy`)
+- GD32: OpenOCD (`python -m platformio pkg install -g -t platformio/tool-openocd`)
 
-Once the bootloader is installed, you no longer need an ST-Link:
+`--dry-run` previews the operation and does not program the device. Private repository downloads require `gh auth login` or `GH_TOKEN` / `GITHUB_TOKEN` with repository read access.
 
-1. Download **`spacepi_x4l_esp32_ota.bin`** from the latest Release.
-2. Open `http://filament-dryer.local/update` in your browser and upload the file.
-3. The ESP32 updates itself, reboots, checks the GD32 version via `VER`, and automatically flashes the embedded GD32 firmware over UART if needed.
+Windows PowerShell alternatives are available:
 
----
-
-## Building from Source
-
-This repository uses a unified [PlatformIO](https://platformio.org/) project containing all three targets (`gd32f303cb_boot`, `gd32f303cb_app`, `esp32c3_supermini`).
-
-```bash
-# Build bootloader, GD32 app (auto-copies to mcu_fw.bin), and ESP32 all-in-one firmware
-pio run
+```powershell
+.\tools\Backup-GD32.ps1 -WhatIf
+.\tools\Backup-GD32.ps1
+.\tools\Flash-GD32.ps1 -FirmwarePath .\gd32_full_flash.bin -WhatIf
+.\tools\Flash-GD32.ps1 -FirmwarePath .\gd32_full_flash.bin
+.\tools\Flash-ESP32.ps1 -FirmwareDirectory .\release -Port COM5 -WhatIf
+.\tools\Flash-ESP32.ps1 -FirmwareDirectory .\release -Port COM5
 ```
 
-To trigger an automated GitHub Release build:
+### Wi-Fi updates
 
-```bash
-git tag v1.0.0
-git push origin v1.0.0
+After the GD32 bootloader is installed, an ST-Link is not needed for normal updates:
+
+1. Download `spacepi_x4l_esp32_ota.bin` from a release.
+2. Open `http://filament-dryer.local/update` on the local network and upload the file.
+3. The ESP32 reboots, checks the GD32 firmware version, and flashes the embedded GD32 application over UART if required.
+
+## Optional Klipper and Moonraker integration
+
+The optional files in [`klipper/`](./klipper/) provide G-code controls, heater status, Mainsail time sliders, and chamber readings.
+
+1. Copy `klipper/http_dryer.py` into Klipper's `klippy/extras/` directory and `klipper/dryer.py` into Moonraker's `moonraker/components/` directory.
+2. Merge `klipper/moonraker.cfg` into your Moonraker configuration. Avoid duplicate `[power dryer_l]`, `[power dryer_r]`, or `[dryer]` sections.
+3. Include `klipper/dryer.cfg` from your existing printer configuration. `klipper/printer.cfg` is only a one-line example; do not replace your working configuration with it.
+4. Restart Klipper and Moonraker.
+
+The macros are `DRYER_START`, `DRYER_STOP`, `DRYER_AUTO`, and `DRYER_STATUS`. In Mainsail's temperature panel, chamber temperature and AHT20 humidity appear on the corresponding chamber row. `DRYER_PRINT_START` is an example for filament slots `FIL0`–`FIL3`; adapt it to your printer before calling it from `PRINT_START`.
+
+These are remote controls/status proxies, not Klipper-managed heaters. They do not provide temperature-wait behavior (`M109` returns without waiting). The ESP32 HTTP API has no authentication: keep the dryer and Moonraker on a trusted network and do not expose the API to the public internet.
+
+## Build and releases
+
+The PlatformIO project has three environments:
+
+```shell
+pio run -e gd32f303cb_boot
+pio run -e gd32f303cb_app
+pio run -e esp32c3_supermini
 ```
+
+Run `pio run` to build all targets. The ESP32 build embeds `mcu_fw.bin`; the post-build script updates it from the GD32 application. GitHub Actions builds the bootloader, checks that it fits in 8 KB, builds the GD32 application and ESP32 image, and packages release assets. Pushing a `v*` tag creates a GitHub Release.
 
 ## License
 
