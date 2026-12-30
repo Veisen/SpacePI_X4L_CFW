@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -10,13 +11,155 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Optional, Sequence, Tuple
+from typing import Generator, Optional, Sequence, Tuple
+
+
+GITHUB_REPOSITORY = "Veisen/SpacePI_X4L_CFW"
+ESP32_RELEASE_ASSETS = (
+    "esp32c3_bootloader.bin",
+    "esp32c3_partitions.bin",
+    "esp32c3_boot_app0.bin",
+    "spacepi_x4l_esp32_ota.bin",
+)
+GD32_RELEASE_ASSETS = ("gd32_full_flash.bin",)
 
 
 class ToolError(RuntimeError):
     pass
+
+
+def github_token() -> Optional[str]:
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if token:
+        return token.strip()
+
+    gh = shutil.which("gh")
+    if gh:
+        try:
+            result = subprocess.run(
+                [gh, "auth", "token"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    return None
+
+
+def open_github_url(url: str, token: Optional[str], accept: str):
+    request = urllib.request.Request(url)
+    request.add_header("Accept", accept)
+    request.add_header("User-Agent", "SpacePi-X4L-firmware-tool")
+    if token:
+        request.add_unredirected_header("Authorization", "Bearer {}".format(token))
+    try:
+        return urllib.request.urlopen(request, timeout=60)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise ToolError(
+                "GitHub returned 404. The repository may be private or have no "
+                "published release; authenticate with `gh auth login` or set "
+                "GH_TOKEN/GITHUB_TOKEN with repository read access."
+            ) from error
+        if error.code in (401, 403):
+            raise ToolError(
+                "GitHub denied access to the release. Authenticate with "
+                "`gh auth login` or set GH_TOKEN/GITHUB_TOKEN with repository read access."
+            ) from error
+        raise ToolError("GitHub request failed with HTTP {}.".format(error.code)) from error
+    except urllib.error.URLError as error:
+        raise ToolError("Could not reach GitHub: {}".format(error.reason)) from error
+
+
+def download_release_assets(
+    destination: Path, asset_names: Sequence[str], tag: Optional[str]
+) -> None:
+    token = github_token()
+    if tag:
+        release_path = "/releases/tags/{}".format(urllib.parse.quote(tag, safe=""))
+    else:
+        release_path = "/releases/latest"
+    api_url = "https://api.github.com/repos{}{}".format(
+        "/" + GITHUB_REPOSITORY, release_path
+    )
+    try:
+        with open_github_url(api_url, token, "application/vnd.github+json") as response:
+            release = json.loads(response.read().decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ToolError("GitHub returned invalid release metadata.") from error
+    if not isinstance(release, dict):
+        raise ToolError("GitHub returned an unexpected release response.")
+
+    release_tag = release.get("tag_name")
+    assets = release.get("assets")
+    if not isinstance(release_tag, str) or not isinstance(assets, list):
+        raise ToolError("GitHub release metadata is missing its tag or asset list.")
+
+    asset_details = {}
+    for asset in assets:
+        if isinstance(asset, dict):
+            name = asset.get("name")
+            url = asset.get("browser_download_url")
+            if isinstance(name, str) and isinstance(url, str):
+                asset_details[name] = (url, asset.get("digest"))
+    missing = [name for name in asset_names if name not in asset_details]
+    if missing:
+        raise ToolError(
+            "Release {} is missing required asset(s): {}.".format(
+                release_tag, ", ".join(missing)
+            )
+        )
+
+    print("Downloading firmware from GitHub Release {}.".format(release_tag))
+    for name in asset_names:
+        asset_url, digest = asset_details[name]
+        parsed_url = urllib.parse.urlparse(asset_url)
+        if parsed_url.scheme != "https" or parsed_url.hostname != "github.com":
+            raise ToolError("Release asset has an unexpected download URL: {}".format(name))
+        expected_hash = None
+        if digest is not None:
+            if not isinstance(digest, str):
+                raise ToolError("Release asset has an invalid SHA-256 digest: {}".format(name))
+            match = re.fullmatch(r"sha256:([0-9a-fA-F]{64})", digest)
+            if not match:
+                raise ToolError("Release asset has an unsupported SHA-256 digest: {}".format(name))
+            expected_hash = match.group(1).lower()
+        target = destination / name
+        partial = destination / (name + ".part")
+        try:
+            with open_github_url(
+                asset_url, token, "application/octet-stream"
+            ) as response, partial.open("wb") as output:
+                shutil.copyfileobj(response, output)
+            if partial.stat().st_size == 0:
+                raise ToolError("Downloaded release asset is empty: {}".format(name))
+            if expected_hash and file_hash(partial) != expected_hash:
+                raise ToolError("SHA-256 mismatch for downloaded release asset: {}".format(name))
+            partial.replace(target)
+        finally:
+            if partial.exists():
+                partial.unlink()
+        print("Downloaded {} ({} bytes).".format(name, target.stat().st_size))
+
+
+@contextmanager
+def downloaded_release(
+    asset_names: Sequence[str], tag: Optional[str]
+) -> Generator[Path, None, None]:
+    with tempfile.TemporaryDirectory(prefix="spacepi-x4l-release-") as temp_name:
+        directory = Path(temp_name)
+        download_release_assets(directory, asset_names, tag)
+        yield directory
 
 
 def print_command(command: Sequence[str]) -> None:
@@ -187,8 +330,8 @@ def file_hash(path: Path) -> str:
     return digest.hexdigest()
 
 
-def flash_gd32(args: argparse.Namespace) -> int:
-    firmware = args.firmware.resolve()
+def flash_gd32_image(args: argparse.Namespace, firmware: Path) -> int:
+    firmware = firmware.resolve()
     if not firmware.is_file() or firmware.name.lower() != "gd32_full_flash.bin":
         raise ToolError("Expected a file named gd32_full_flash.bin.")
     if not 8192 < firmware.stat().st_size <= 131072:
@@ -225,6 +368,15 @@ def flash_gd32(args: argparse.Namespace) -> int:
         raise ToolError("OpenOCD programming or verification failed.")
     print("GD32 programming and verification completed successfully.")
     return 0
+
+
+def flash_gd32(args: argparse.Namespace) -> int:
+    if args.firmware:
+        if args.tag:
+            raise ToolError("--tag can only be used when downloading a release.")
+        return flash_gd32_image(args, args.firmware)
+    with downloaded_release(GD32_RELEASE_ASSETS, args.tag) as firmware_dir:
+        return flash_gd32_image(args, firmware_dir / "gd32_full_flash.bin")
 
 
 def openocd_word(output: str, address: int) -> Optional[int]:
@@ -366,8 +518,10 @@ def esptool_command(args: argparse.Namespace, images: Sequence[Tuple[str, Path]]
     return command
 
 
-def flash_esp32(args: argparse.Namespace) -> int:
-    firmware_dir = args.directory.resolve()
+def flash_esp32_from_directory(
+    args: argparse.Namespace, firmware_dir: Path
+) -> int:
+    firmware_dir = firmware_dir.resolve()
     if not firmware_dir.is_dir():
         raise ToolError("Firmware directory does not exist: {}".format(firmware_dir))
 
@@ -414,19 +568,30 @@ def flash_esp32(args: argparse.Namespace) -> int:
     return 0
 
 
+def flash_esp32(args: argparse.Namespace) -> int:
+    if args.directory:
+        if args.tag:
+            raise ToolError("--tag can only be used when downloading a release.")
+        return flash_esp32_from_directory(args, args.directory)
+    with downloaded_release(ESP32_RELEASE_ASSETS, args.tag) as firmware_dir:
+        return flash_esp32_from_directory(args, firmware_dir)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="operation", required=True)
 
-    esp = subparsers.add_parser("esp32", help="flash ESP32-C3 from Actions artifacts")
-    esp.add_argument("--directory", type=Path, required=True)
+    esp = subparsers.add_parser("esp32", help="flash ESP32-C3 from a local directory or GitHub Release")
+    esp.add_argument("--directory", type=Path, help="use local firmware instead of downloading a release")
+    esp.add_argument("--tag", help="release tag to download (default: latest published release)")
     esp.add_argument("--port", required=True, help="serial port, e.g. COM5 or /dev/ttyUSB0")
     esp.add_argument("--baud", type=int, default=460800)
     esp.add_argument("--dry-run", action="store_true")
     esp.set_defaults(handler=flash_esp32)
 
-    gd32 = subparsers.add_parser("gd32", help="flash the GD32 combined image over SWD")
-    gd32.add_argument("--firmware", type=Path, required=True)
+    gd32 = subparsers.add_parser("gd32", help="flash GD32 from a local image or GitHub Release")
+    gd32.add_argument("--firmware", type=Path, help="use a local image instead of downloading a release")
+    gd32.add_argument("--tag", help="release tag to download (default: latest published release)")
     gd32.add_argument("--openocd")
     gd32.add_argument("--dry-run", action="store_true")
     gd32.set_defaults(handler=flash_gd32)

@@ -84,18 +84,24 @@ The script writes the bootloader, partition table, `boot_app0`, and application 
 
 ### Cross-platform Python CLI
 
-The same operations are also available through `tools/flash.py` on Windows, Linux, and macOS. The CLI itself uses Python 3.8+ and the standard library. ESP32 flashing additionally requires PlatformIO and its `tool-esptoolpy` package (see the install command above); GD32 operations require OpenOCD, which can be installed with `python -m platformio pkg install -g -t platformio/tool-openocd`:
+The same operations are also available through `tools/flash.py` on Windows, Linux, and macOS. If `--directory` or `--firmware` is omitted, the CLI downloads the required binaries from the latest published GitHub Release. Use `--tag vX.Y.Z` to select a specific release, or pass a local directory/image to work offline. `--dry-run` still downloads and checks the images but never programs the device.
 
 ```shell
-python tools/flash.py esp32 --directory ./release --port COM5 --dry-run
+python tools/flash.py esp32 --port COM5 --dry-run
+python tools/flash.py esp32 --port COM5
+python tools/flash.py esp32 --tag v1.2.3 --port COM5
 python tools/flash.py esp32 --directory ./release --port COM5
-python tools/flash.py gd32 --firmware ./gd32_full_flash.bin --dry-run
+python tools/flash.py gd32 --dry-run
+python tools/flash.py gd32
+python tools/flash.py gd32 --tag v1.2.3
 python tools/flash.py gd32 --firmware ./gd32_full_flash.bin
 python tools/flash.py backup --dry-run
 python tools/flash.py backup
 ```
 
-On Linux, use the serial device path for `--port`, for example `/dev/ttyUSB0`. OpenOCD can be selected with `--openocd` or the `OPENOCD` environment variable. The PowerShell scripts remain available as Windows alternatives.
+The CLI itself uses Python 3.8+ and the standard library. It does not install PlatformIO, OpenOCD, or esptool automatically: ESP32 flashing requires PlatformIO and its `tool-esptoolpy` package (see the install command above), while GD32 operations require OpenOCD, which can be installed with `python -m platformio pkg install -g -t platformio/tool-openocd`. The CLI can locate an existing OpenOCD on `PATH`, in the PlatformIO package directory, or via `--openocd` / `OPENOCD`. On Linux, use the serial device path for `--port`, for example `/dev/ttyUSB0`.
+
+For private repositories, authenticate with `gh auth login` or set `GH_TOKEN` / `GITHUB_TOKEN` to a token with repository read access. The tool uses the token only for GitHub requests and does not print it. Automatic download requires a published GitHub Release; the Actions workflow publishes one when a `v*` tag is pushed. The PowerShell scripts remain available as Windows alternatives and continue to use local extracted artifacts.
 
 ### 2. Future Updates (All-in-One Wi-Fi OTA)
 
@@ -122,3 +128,7 @@ To trigger an automated GitHub Release build:
 git tag v1.0.0
 git push origin v1.0.0
 ```
+
+## License
+
+This project is distributed under **GNU GPL-3.0-only**; see [LICENSE](./LICENSE). Third-party dependencies retain their respective licenses.
