@@ -99,17 +99,21 @@ On the documented `Dryer_Pro_V14` board, J12 pin 3 supplies 5 V through an AMS11
 
 ### ST-Link to GD32 (SWD)
 
-Connect by **signal name**, not by assumed connector pin number; ST-Link adapters and board revisions can use different connector layouts.
+On the documented `Dryer_Pro_V14` board, the five J25 holes are labelled, in order, `RST GND CLK DIO VCC`. Soldering a header may be required. Connect the ST-Link V2 by signal:
 
-| ST-Link signal | GD32F303CB signal | Notes |
+| ST-Link V2 | J25 | GD32F303CB |
 | --- | --- | --- |
-| `SWDIO` | `PA13 / SWDIO` | Required |
-| `SWCLK` | `PA14 / SWCLK` | Required |
+| `3.3V` | `VCC` | Target supply for the documented board |
 | `GND` | `GND` | Common ground |
-| `NRST` | `NRST` | Recommended; useful for connect-under-reset |
-| `VTref` / target reference | Target `3.3 V` reference | Sense/reference only when required by the adapter; never connect to 5 V |
+| `SWCLK` | `CLK` | `PA14 / SWCLK` |
+| `SWDIO` | `DIO` | `PA13 / SWDIO` |
+| `NRST` | `RST` | Optional; the reference guide reports it is unreliable with OpenOCD |
 
-`SWO` is not used. Check the labels or documentation for both the ST-Link and the specific dryer PCB revision before connecting; do not guess pad locations. `VTref` is not necessarily a target power output. Keep mains disconnected and power the target only through a board-approved, isolated low-voltage method. Do not power the dryer or its whole board from the ST-Link's `3.3 V`/`VCC` pin.
+![J25 SWD and J26 UART headers on the control board](https://raw.githubusercontent.com/3d-cnc/SpacePi-X4L/main/docs/photos/headers-j25-j26.webp)
+
+The `3.3V` to `VCC` connection is documented for this board revision only: the reference guide uses it to power the GD32 while the dryer is unplugged from mains. Verify that your board is the same revision, check the ST-Link's output specifications, and follow the guide's isolation check before connecting. **Never connect 5 V, and remove the ST-Link 3.3 V lead before reconnecting mains.** Do not assume another board revision or ST-Link clone has the same pinout or power behavior. `SWO` is not used.
+
+Photo and board-specific pinout: [3d-cnc/SpacePi-X4L hardware notes](https://github.com/3d-cnc/SpacePi-X4L/blob/main/docs/HARDWARE.md). See its [conversion guide](https://github.com/3d-cnc/SpacePi-X4L/blob/main/docs/GUIDE.md) for the isolation check and complete procedure. The linked project and its photo are MIT-licensed; see its [LICENSE](https://github.com/3d-cnc/SpacePi-X4L/blob/main/LICENSE) (copyright © 2026 3d-cnc).
 
 ## Flash and update
 
