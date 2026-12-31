@@ -22,7 +22,7 @@ Po krátkém stisku `SET` se položky cyklí v tomto pořadí:
 5. Cílová vlhkost pro dokončení
 6. Návrat na běžné zobrazení
 
-Upravovaná čísla nebo profil blikají, pokud to daná obrazovka podporuje. V režimu dokončení podle vlhkosti LCD zobrazuje stav `ON` nebo `OFF`. Stisk `+` / `−` mění teplotu o jeden stupeň zvolené jednotky, dobu o 30 minut, profil přepíná na další/předchozí a cílovou vlhkost mění o jeden procentní bod. U běžící komory se změny použijí ihned.
+Upravovaná čísla nebo profil blikají, pokud to daná obrazovka podporuje. V režimu dokončení podle vlhkosti LCD zobrazuje stav `ON` nebo `OFF`. Stisk `+` / `−` mění teplotu o jeden stupeň zvolené jednotky, dobu o 30 minut, profil přepíná na další/předchozí a cílovou vlhkost mění o jeden procentní bod. Průchod přes položku profilu tlačítkem `SET` sám o sobě nepřepíše běžící nastavení, dokud nezmáčkneš `+` / `−`. U běžící komory se změny použijí ihned.
 
 Pokud se pět sekund nestiskne žádné tlačítko, úprava skončí a LCD se vrátí na běžnou obrazovku. Běžící sušení tím neskončí. Dlouhé podržení `SET` komoru spustí nebo zastaví.
 
@@ -34,9 +34,7 @@ Pokud se pět sekund nestiskne žádné tlačítko, úprava skončí a LCD se vr
 - Název profilu nebo krátký stavový popisek se zobrazuje na konci LCD. Segmentový displej nemá plnou znakovou sadu, proto jsou popisky zkrácené nebo přepsané bez diakritiky.
 - Animovaný indikátor ukazuje, že je zapnuté topení.
 
-![Zadní strana desky LCD s osazenými tlačítky; fotografie je orientační, nejde o pinout.](./images/lcd-board-rear.png)
-
-*Zadní strana modulu LCD. Tlačítka ovládej z přední strany panelu.*
+Fotografie propojení LCD, ESP32-C3 a řídicí desky (včetně červeného 5V kabelu z konektoru LCD a UART vodičů) najdeš v části [Zapojení v českém README](README.cs.md#zapojení-uart-a-napájení-z-lcd). Tlačítka ovládej z přední strany panelu.
 
 ## Volba °C / °F
 
@@ -44,14 +42,10 @@ Jednotku zvol v rozbalovacím seznamu **Jednotky teploty** (v angličtině **Tem
 
 ![Dashboard s výběrem jazyka a teplotní jednotky v horní části.](./images/dryer-web-dashboard.png)
 
+*Snímek zachycuje předchozí rozložení webového rozhraní; volba jazyka a jednotky teploty zůstává v horní liště i v novém designu.*
+
 Převod ovlivňuje pouze zobrazení a hodnoty zadávané ve webovém UI. Regulace, bezpečnostní limity i hodnoty HTTP/MQTT API zůstávají v °C. Pokud se GD32 restartuje, zatímco je ESP32 odpojené, LCD do dalšího spojení s ESP32 používá °C.
 
-## Fotografie zapojení ESP32
+## Fotografie zapojení
 
-Následující snímky ukazují konkrétní sestavení ESP32-C3 a řídicí desky. Jsou pouze orientační: barvy vodičů ani jejich poloha na fotografii nejsou pinout. Pro zapojení použij tabulku v části [Wiring](../README.md#wiring) a ověř svou revizi desky.
-
-![Detail modulu ESP32-C3 a připojených vodičů; barvy vodičů neurčují jejich funkci.](./images/esp32-c3-closeup.png)
-
-*Detail modulu ESP32-C3 po připojení vodičů.*
-
-Fotografie místa, kam se ESP32 připojuje k řídicí desce, je přesunutá do části [Wiring v README](../README.md#wiring). Červený vodič v ní označuje propojení pouze na tomto snímku; pinout ověř podle tabulky a své revize desky.
+Fotografie propojení UART, GND a 5 V napájení z konektoru LCD najdeš přehledně popsané v [README.cs.md](README.cs.md#zapojení-uart-a-napájení-z-lcd) (nebo v anglickém [README.md](../README.md#wiring)). Před zapojením vždy ověř revizi své desky a napětí multimetrem.
