@@ -35,10 +35,10 @@ static const uint8_t LCD_FILAMENTS[9][6] = {
 };
 
 static const uint8_t LCD_RH_OFF_LABEL[6] = {
-    0x6Eu, 0x6Cu, 0x04u, 0xFAu, 0x8Eu, 0x8Eu
+    0x06u, 0x6Eu, 0x04u, 0xFAu, 0x8Eu, 0x8Eu /* rH-OFF */
 };
 static const uint8_t LCD_RH_ON_LABEL[6] = {
-    0x6Eu, 0x6Cu, 0x04u, 0xFAu, 0x6Au, 0x04u
+    0x06u, 0x6Eu, 0x04u, 0xFAu, 0x26u, 0x00u /* rH-On  */
 };
 static uint8_t lcd_pick_filament(float target_c) {
     if (target_c <= 52.0f) return 0u; /* PLA  (50 °C) */
@@ -268,26 +268,26 @@ static uint8_t lcd_encode_label_char(char c) {
     if (c >= '0' && c <= '9') return LCD_DIGITS[c - '0'];
     switch (c) {
         case 'A': return 0xEEu;
-        case 'B': return 0xFEu;
+        case 'B': return 0x3Eu; /* b */
         case 'C': return 0x9Au;
-        case 'D': return 0x7Eu;
+        case 'D': return 0x76u; /* d */
         case 'E': return 0x9Eu;
         case 'F': return 0x8Eu;
         case 'G': return 0xBAu;
-        case 'H': return 0x6Cu;
+        case 'H': return 0x6Eu; /* H */
         case 'I': return 0x60u;
-        case 'J': return 0x78u;
+        case 'J': return 0x70u; /* J */
         case 'L': return 0x1Au;
-        case 'N': return 0x6Au;
+        case 'N': return 0x26u; /* n */
         case 'O': return 0xFAu;
         case 'P': return 0xCEu;
         case 'Q': return 0xECu;
-        case 'R': return 0x6Eu;
+        case 'R': return 0x06u; /* r */
         case 'S': return 0xBCu;
-        case 'T': return 0x8Au;
+        case 'T': return 0x1Eu; /* t */
         case 'U':
         case 'V': return 0x7Au;
-        case 'Y': return 0x6Cu;
+        case 'Y': return 0x7Cu; /* y */
         case 'Z': return 0xD6u;
         default: return 0x04u;
     }

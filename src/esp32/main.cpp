@@ -16,7 +16,7 @@
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.4.9";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.10";
 static bool        g_mcu_ver_checked = false;
 static bool        g_mcu_flashing    = false;
 static bool        g_hitemp_synced   = false;
@@ -181,6 +181,9 @@ struct UpdateInfo {
 };
 
 static UpdateInfo g_update;
+static bool       g_ota_ok    = false;
+static size_t     g_ota_bytes = 0u;
+static String     g_ota_err;
 
 static char   g_rx_line[256];
 static size_t g_rx_pos = 0;
@@ -1515,6 +1518,7 @@ static void send_update_info_json() {
     body += "\"latest_ver\":\"" + json_escape(g_update.latest_ver) + "\",";
     body += "\"release_url\":\"" + json_escape(g_update.release_url.length() ? g_update.release_url : String(UPDATE_RELEASES_URL)) + "\",";
     body += "\"asset_url\":\"" + json_escape(g_update.asset_url) + "\",";
+    body += "\"mcu_flashing\":" + String(g_mcu_flashing ? "true" : "false") + ",";
     body += "\"error\":\"" + json_escape(g_update.error) + "\"}";
     server.sendHeader("Access-Control-Allow-Origin", "*");
     server.send(200, "application/json", body);
@@ -1940,13 +1944,13 @@ static void handle_setup_post() {
     begin_sta_connect(millis());
 
     server.send(200, "text/html",
-                "<!doctype html><html lang='cs'><meta charset='utf-8'><body>"
-                "<p data-i18n='savedConnecting'>Saved; connecting to Wi-Fi…</p>"
-                "<a href='/' data-i18n='dashboard'>Dashboard</a>"
-                "<select data-lang-select><option value='cs'>Čeština</option><option value='en'>English</option>"
-                "<option value='de'>Deutsch</option><option value='pl'>Polski</option>"
-                "<option value='sk'>Slovenčina</option><option value='ru'>Русский</option>"
-                "<option value='fr'>Français</option><option value='es'>Español</option></select>"
+                "<!doctype html><html lang='cs'><head><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<style>body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}"
+                ".card{background:#161b22;border:1px solid #2a313c;border-radius:14px;padding:24px;max-width:420px;width:100%;text-align:center}"
+                "a{display:inline-block;margin-top:14px;background:#238636;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px;font-weight:600}</style></head><body>"
+                "<div class='card'><p data-i18n='savedConnecting'>Saved; connecting to Wi-Fi…</p>"
+                "<a href='/' data-i18n='dashboard'>Dashboard</a></div>"
                 "<script src='/lang.js'></script><script>initLanguage();</script></body></html>");
 }
 
@@ -2420,7 +2424,7 @@ void setup() {
             "<!doctype html><html lang='cs'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             "<title data-i18n='firmwareUpdate'>Firmware update</title>"
-            "<style>*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6edf3;max-width:500px;margin:0 auto;padding:18px 14px}"
+            "<style>*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6edf3;max-width:520px;margin:0 auto;padding:18px 14px}"
             ".top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}"
             ".top h1{font-size:1.15em;margin:0}.nav{display:flex;gap:10px;font-size:.88em}"
             ".card{background:#161b22;border:1px solid #2a313c;border-radius:14px;padding:16px;margin-bottom:12px}"
@@ -2433,8 +2437,17 @@ void setup() {
             ".pill.err{color:#ff7b72;border-color:rgba(248,81,73,.45);background:rgba(248,81,73,.14)}"
             "label{display:block;font-size:.8em;color:#8b949e}select,input[type=file]{width:100%;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:8px 10px;margin-top:4px}"
             "button,.btn{display:block;text-align:center;background:#238636;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:600;cursor:pointer;width:100%;margin-top:10px;font-size:.93em;text-decoration:none}"
+            "button:disabled{opacity:.5;cursor:not-allowed}"
             ".btn.sec,button.sec{background:#21262d;border:1px solid #30363d;color:#e6edf3}"
             ".btn.warn{background:#f0883e;color:#0d1117}"
+            ".prog-box{display:none;margin-top:14px;padding:12px;border-radius:10px;background:#0d1117;border:1px solid #30363d}"
+            ".prog-box.show{display:block}"
+            ".bar{height:12px;background:#21262d;border-radius:999px;overflow:hidden;margin:8px 0}"
+            ".bar>div{height:100%;width:0%;background:linear-gradient(90deg,#2ea043,#58a6ff);transition:width .2s}"
+            ".bar.ok>div{background:#2ea043}.bar.err>div{background:#da3633}"
+            ".pmeta{display:flex;justify-content:space-between;font-size:.82em;color:#8b949e;font-variant-numeric:tabular-nums}"
+            ".pmsg{font-size:.9em;font-weight:600;margin-bottom:4px}"
+            ".pmsg.ok{color:#56d364}.pmsg.err{color:#ff7b72}.pmsg.warn{color:#ffa657}"
             "a{color:#58a6ff;text-decoration:none}h2{font-size:.98em;margin:0 0 10px}</style></head><body>"
             "<div class='top'><h1 data-i18n='firmwareUpdate'>Firmware update</h1>"
             "<div class='nav'><a href='/' data-i18n='dashboard'>Dashboard</a><a href='/setup' data-i18n='setup'>Settings</a></div></div>"
@@ -2454,14 +2467,21 @@ void setup() {
             "<a id='dlRel' class='btn sec' target='_blank' rel='noopener' data-i18n='openRelease'>Open release</a></div>"
             "<button id='chkBtn' class='sec' type='button' onclick='checkUpd()' data-i18n='checkUpdates'>Check for updates</button></div>"
             "<div class='card'><h2 data-i18n='manualUploadTitle'>Upload firmware (.bin)</h2>"
-            "<form method='POST' action='/update' enctype='multipart/form-data'>"
-            "<input type='file' name='fw' accept='.bin' required>"
-            "<button type='submit' data-i18n='upload'>Upload</button></form></div>"
+            "<form id='fwForm' method='POST' action='/update' enctype='multipart/form-data' onsubmit='return startOta(event)'>"
+            "<input id='fwFile' type='file' name='fw' accept='.bin' required>"
+            "<button id='upBtn' type='submit' data-i18n='upload'>Upload</button></form>"
+            "<div id='progBox' class='prog-box'>"
+            "<div id='pMsg' class='pmsg'>--</div>"
+            "<div id='pBarWrap' class='bar'><div id='pBar'></div></div>"
+            "<div class='pmeta'><span id='pPct'>0%</span><span id='pBytes'></span></div>"
+            "<a id='backBtn' class='btn sec' href='/' style='display:none;margin-top:12px' data-i18n='backToDashboard'>Back to dashboard</a>"
+            "</div></div>"
             "<script src='/lang.js'></script><script>"
+            "function $(id){return document.getElementById(id);}"
             "function renderUpd(u){"
-            "document.getElementById('curVer').textContent=u.fw_ver||'--';"
-            "document.getElementById('latVer').textContent=u.latest_ver||'--';"
-            "const st=document.getElementById('updState'),dl=document.getElementById('dlLinks'),a=document.getElementById('dlAsset'),r=document.getElementById('dlRel');"
+            "$('curVer').textContent=u.fw_ver||'--';"
+            "$('latVer').textContent=u.latest_ver||'--';"
+            "const st=$('updState'),dl=$('dlLinks'),a=$('dlAsset'),r=$('dlRel');"
             "if(u.error==='wifi_required'){st.textContent=tr('wifiRequired');st.className='pill err';dl.style.display='none';}"
             "else if(u.error){st.textContent=tr('updateCheckFailed')+' ('+u.error+')';st.className='pill err';dl.style.display='none';}"
             "else if(!u.checked){st.textContent=tr('notCheckedYet');st.className='pill';dl.style.display='none';}"
@@ -2470,40 +2490,106 @@ void setup() {
             "r.href=u.release_url||'#';}"
             "else{st.textContent=tr('upToDate');st.className='pill ok';dl.style.display='none';}}"
             "async function loadUpd(){try{const u=await(await fetch('/api/update_info')).json();renderUpd(u);}catch(e){}}"
-            "async function checkUpd(){const b=document.getElementById('chkBtn');b.disabled=true;b.textContent=tr('checkingUpdates');"
+            "async function checkUpd(){const b=$('chkBtn');b.disabled=true;b.textContent=tr('checkingUpdates');"
             "try{const u=await(await fetch('/api/update_check',{method:'POST'})).json();renderUpd(u);}catch(e){}"
             "b.disabled=false;b.textContent=tr('checkUpdates');}"
+            "function setProg(msg,cls,pct,detail){"
+            "$('progBox').className='prog-box show';"
+            "$('pMsg').textContent=msg;$('pMsg').className='pmsg'+(cls?' '+cls:'');"
+            "$('pBarWrap').className='bar'+(cls==='ok'?' ok':(cls==='err'?' err':''));"
+            "$('pBar').style.width=pct+'%';$('pPct').textContent=Math.round(pct)+'%';$('pBytes').textContent=detail||'';}"
+            "function pollBackOnline(tries){"
+            "setProg(tr('waitingReconnect'),'warn',100,tries>0?tries+'s':'');"
+            "fetch('/api/status',{cache:'no-store'}).then(r=>{if(!r.ok)throw 0;return r.json();}).then(d=>{"
+            "setProg(tr('updateComplete')+(d.fw_ver?' ('+d.fw_ver+')':'')+' '+tr('redirecting'),'ok',100,'');"
+            "$('backBtn').style.display='block';"
+            "setTimeout(()=>{location.href='/';},2000);"
+            "}).catch(()=>{if(tries>90){setProg(tr('updateFailed'),'err',100,'');$('upBtn').disabled=false;$('fwFile').disabled=false;$('backBtn').style.display='block';return;}"
+            "setTimeout(()=>pollBackOnline(tries+2),2000);});}"
+            "function startOta(ev){"
+            "ev.preventDefault();const f=$('fwFile').files[0];"
+            "if(!f){setProg(tr('selectFileFirst'),'err',0,'');return false;}"
+            "if(f.size<1024){setProg(tr('invalidFwFile'),'err',0,'');return false;}"
+            "$('upBtn').disabled=true;$('fwFile').disabled=true;$('chkBtn').disabled=true;$('backBtn').style.display='none';"
+            "const fd=new FormData();fd.append('fw',f,f.name);"
+            "const xhr=new XMLHttpRequest();xhr.open('POST','/update?ajax=1',true);"
+            "setProg(tr('uploadingFw'),'',0,'0.0 / '+(f.size/1048576).toFixed(2)+' MB');"
+            "xhr.upload.onprogress=e=>{if(e.lengthComputable){const p=(e.loaded/e.total)*100;"
+            "const det=(e.loaded/1048576).toFixed(2)+' / '+(e.total/1048576).toFixed(2)+' MB';"
+            "setProg(p>=100?tr('verifyingReboot'):tr('uploadingFw'),p>=100?'warn':'',p,det);}};"
+            "xhr.onload=()=>{let res=null;try{res=JSON.parse(xhr.responseText);}catch(e){}"
+            "if(xhr.status===200&&res&&res.ok){setProg(tr('verifyingReboot'),'warn',100,'');setTimeout(()=>pollBackOnline(0),3000);}"
+            "else{const err=(res&&res.error)||xhr.statusText||('HTTP '+xhr.status);"
+            "setProg(tr('updateFailed')+': '+err,'err',0,'');$('upBtn').disabled=false;$('fwFile').disabled=false;$('chkBtn').disabled=false;}};"
+            "xhr.onerror=()=>{setProg(tr('updateFailed'),'err',0,'');$('upBtn').disabled=false;$('fwFile').disabled=false;$('chkBtn').disabled=false;};"
+            "xhr.send(fd);return false;}"
             "window.onLanguageChanged=loadUpd;"
             "initLanguage().then(loadUpd);</script></body></html>");
     });
 
     server.on("/update", HTTP_POST,
         []() {
-            bool ok = !Update.hasError();
-            server.send(200, "text/html",
-                String("<!doctype html><html lang='cs'><meta charset='utf-8'><body><p data-i18n='") +
-                (ok ? "updateRestarting" : "updateFailed") +
-                "'>Update status</p><script src='/lang.js'></script><script>initLanguage();</script></body></html>");
-            delay(1000);
-            if (ok) ESP.restart();
+            bool ok = g_ota_ok && g_ota_bytes > 0u && !Update.hasError();
+            if (server.hasArg("ajax")) {
+                String json = ok ? "{\"ok\":true}"
+                                 : (String("{\"ok\":false,\"error\":\"") +
+                                    json_escape(g_ota_err.length() ? g_ota_err : String(Update.errorString())) +
+                                    "\"}");
+                server.send(ok ? 200 : 500, "application/json", json);
+            } else {
+                server.send(ok ? 200 : 500, "text/html",
+                    String("<!doctype html><html lang='cs'><head><meta charset='utf-8'>"
+                           "<meta name='viewport' content='width=device-width,initial-scale=1'>") +
+                    (ok ? "<meta http-equiv='refresh' content='8;url=/'>" : "") +
+                    "<style>body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}"
+                    ".card{background:#161b22;border:1px solid #2a313c;border-radius:14px;padding:24px;max-width:420px;width:100%;text-align:center}"
+                    "a{display:inline-block;margin-top:14px;background:#238636;color:#fff;text-decoration:none;padding:9px 16px;border-radius:8px;font-weight:600}</style></head><body>"
+                    "<div class='card'><p>" +
+                    (ok ? String("OK — restarting ESP32…") : (String("Update failed: ") + html_escape(g_ota_err.length() ? g_ota_err : String(Update.errorString())))) +
+                    "</p><a href='/'>Dashboard</a></div></body></html>");
+            }
+            if (ok) {
+                delay(800);
+                ESP.restart();
+            }
         },
         []() {
             HTTPUpload &up = server.upload();
             if (up.status == UPLOAD_FILE_START) {
                 stop_all();
+                g_ota_ok = false;
+                g_ota_bytes = 0u;
+                g_ota_err = "";
                 if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
-                    Serial.printf("[OTA] Update.begin failed: %s\n", Update.errorString());
+                    g_ota_err = Update.errorString();
+                    Serial.printf("[OTA] Update.begin failed: %s\n", g_ota_err.c_str());
                 }
             } else if (up.status == UPLOAD_FILE_WRITE) {
-                if (Update.write(up.buf, up.currentSize) != up.currentSize) {
-                    Serial.printf("[OTA] Update.write failed: %s\n", Update.errorString());
+                if (g_ota_err.length() == 0) {
+                    size_t w = Update.write(up.buf, up.currentSize);
+                    if (w != up.currentSize) {
+                        g_ota_err = Update.errorString();
+                        Serial.printf("[OTA] Update.write failed: %s\n", g_ota_err.c_str());
+                    } else {
+                        g_ota_bytes += w;
+                    }
                 }
             } else if (up.status == UPLOAD_FILE_END) {
-                if (!Update.end(true)) {
-                    Serial.printf("[OTA] Update.end failed: %s\n", Update.errorString());
+                if (g_ota_err.length() == 0 && g_ota_bytes > 0u) {
+                    if (Update.end(true)) {
+                        g_ota_ok = true;
+                    } else {
+                        g_ota_err = Update.errorString();
+                        Serial.printf("[OTA] Update.end failed: %s\n", g_ota_err.c_str());
+                    }
+                } else {
+                    Update.abort();
+                    if (g_ota_err.length() == 0) g_ota_err = "empty_file";
                 }
             } else if (up.status == UPLOAD_FILE_ABORTED) {
                 Update.abort();
+                g_ota_ok = false;
+                g_ota_err = "upload_aborted";
                 Serial.println("[OTA] Upload aborted");
             }
         });

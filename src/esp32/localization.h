@@ -36,7 +36,12 @@ const LANGUAGES={
     currentVersion:"Aktuální verze",latestVersion:"Nejnovější verze",downloadOta:"Stáhnout OTA (.bin)",
     openRelease:"Otevřít release",wifiRequired:"Pro kontrolu je potřeba Wi-Fi",notCheckedYet:"Ještě nezkontrolováno",
     manualUploadTitle:"Nahrát firmware (.bin)",
-    standby:"Standby",wakeUp:"Probudit",standbyBanner:"Úsporný režim aktivní — LCD je zhasnuté. Spuštěním komory nebo tlačítkem Probudit obnovíš provoz."
+    standby:"Standby",wakeUp:"Probudit",standbyBanner:"Úsporný režim aktivní — LCD je zhasnuté. Spuštěním komory nebo tlačítkem Probudit obnovíš provoz.",
+    uploadingFw:"Nahrávám firmware…",verifyingReboot:"Nahráno, restartuji ESP32…",
+    waitingReconnect:"Čekám, až se zařízení znovu připojí (může se aktualizovat i GD32)…",
+    updateComplete:"Aktualizace dokončena!",redirecting:"Přesměrovávám na ovládání…",
+    backToDashboard:"Zpět na ovládání",selectFileFirst:"Nejprve vyber soubor .bin",
+    invalidFwFile:"Neplatný nebo prázdný soubor firmwaru"
   },
   en:{
     lang:"Language",temperatureUnit:"Temperature unit",dashboard:"Dashboard",setup:"Settings",setupTitle:"Wi-Fi & MQTT setup",
@@ -72,7 +77,12 @@ const LANGUAGES={
     currentVersion:"Current version",latestVersion:"Latest version",downloadOta:"Download OTA (.bin)",
     openRelease:"Open release",wifiRequired:"Wi-Fi connection required",notCheckedYet:"Not checked yet",
     manualUploadTitle:"Upload firmware (.bin)",
-    standby:"Standby",wakeUp:"Wake up",standbyBanner:"Standby active — LCD is off. Start a chamber or press Wake up to resume."
+    standby:"Standby",wakeUp:"Wake up",standbyBanner:"Standby active — LCD is off. Start a chamber or press Wake up to resume.",
+    uploadingFw:"Uploading firmware…",verifyingReboot:"Uploaded, rebooting ESP32…",
+    waitingReconnect:"Waiting for device to come back online (GD32 may also update)…",
+    updateComplete:"Update complete!",redirecting:"Redirecting to dashboard…",
+    backToDashboard:"Back to dashboard",selectFileFirst:"Please select a .bin file first",
+    invalidFwFile:"Invalid or empty firmware file"
   },
   de:{
     lang:"Sprache",temperatureUnit:"Temperatureinheit",dashboard:"Übersicht",setup:"Einstellungen",setupTitle:"WLAN- und MQTT-Einrichtung",
@@ -108,7 +118,12 @@ const LANGUAGES={
     currentVersion:"Aktuelle Version",latestVersion:"Neueste Version",downloadOta:"OTA herunterladen (.bin)",
     openRelease:"Release öffnen",wifiRequired:"WLAN-Verbindung erforderlich",notCheckedYet:"Noch nicht geprüft",
     manualUploadTitle:"Firmware hochladen (.bin)",
-    standby:"Standby",wakeUp:"Aufwecken",standbyBanner:"Standby aktiv — LCD ist aus. Kammer starten oder Aufwecken drücken."
+    standby:"Standby",wakeUp:"Aufwecken",standbyBanner:"Standby aktiv — LCD ist aus. Kammer starten oder Aufwecken drücken.",
+    uploadingFw:"Firmware wird hochgeladen…",verifyingReboot:"Hochgeladen, ESP32 startet neu…",
+    waitingReconnect:"Warte auf Wiederverbindung (GD32 wird ggf. aktualisiert)…",
+    updateComplete:"Update abgeschlossen!",redirecting:"Weiterleitung zur Übersicht…",
+    backToDashboard:"Zur Übersicht",selectFileFirst:"Bitte zuerst eine .bin-Datei wählen",
+    invalidFwFile:"Ungültige oder leere Firmware-Datei"
   },
   pl:{
     lang:"Język",temperatureUnit:"Jednostka temperatury",dashboard:"Panel",setup:"Ustawienia",setupTitle:"Konfiguracja Wi-Fi i MQTT",
@@ -144,7 +159,12 @@ const LANGUAGES={
     currentVersion:"Obecna wersja",latestVersion:"Najnowsza wersja",downloadOta:"Pobierz OTA (.bin)",
     openRelease:"Otwórz wydanie",wifiRequired:"Wymagane połączenie Wi-Fi",notCheckedYet:"Jeszcze nie sprawdzono",
     manualUploadTitle:"Prześlij firmware (.bin)",
-    standby:"Standby",wakeUp:"Wybudź",standbyBanner:"Tryb standby aktywny — LCD wyłączone. Uruchom komorę lub kliknij Wybudź."
+    standby:"Standby",wakeUp:"Wybudź",standbyBanner:"Tryb standby aktywny — LCD wyłączone. Uruchom komorę lub kliknij Wybudź.",
+    uploadingFw:"Przesyłanie firmware…",verifyingReboot:"Przesłano, restart ESP32…",
+    waitingReconnect:"Oczekiwanie na ponowne połączenie (GD32 może się aktualizować)…",
+    updateComplete:"Aktualizacja zakończona!",redirecting:"Przekierowanie do panelu…",
+    backToDashboard:"Wróć do panelu",selectFileFirst:"Najpierw wybierz plik .bin",
+    invalidFwFile:"Nieprawidłowy lub pusty plik firmware"
   },
   sk:{
     lang:"Jazyk",temperatureUnit:"Jednotky teploty",dashboard:"Ovládanie",setup:"Nastavenia",setupTitle:"Nastavenie Wi-Fi a MQTT",
@@ -180,7 +200,12 @@ const LANGUAGES={
     currentVersion:"Aktuálna verzia",latestVersion:"Najnovšia verzia",downloadOta:"Stiahnuť OTA (.bin)",
     openRelease:"Otvoriť release",wifiRequired:"Na kontrolu je potrebné Wi-Fi",notCheckedYet:"Ešte nezkontrolované",
     manualUploadTitle:"Nahrať firmvér (.bin)",
-    standby:"Standby",wakeUp:"Prebudiť",standbyBanner:"Úsporný režim aktívny — LCD je zhasnuté. Spustením komory alebo tlačidlom Prebudiť obnovíš prevádzku."
+    standby:"Standby",wakeUp:"Prebudiť",standbyBanner:"Úsporný režim aktívny — LCD je zhasnuté. Spustením komory alebo tlačidlom Prebudiť obnovíš prevádzku.",
+    uploadingFw:"Nahrávam firmvér…",verifyingReboot:"Nahrané, reštartujem ESP32…",
+    waitingReconnect:"Čakám na opätovné pripojenie (môže sa aktualizovať aj GD32)…",
+    updateComplete:"Aktualizácia dokončená!",redirecting:"Presmerovávam na ovládanie…",
+    backToDashboard:"Späť na ovládanie",selectFileFirst:"Najprv vyber súbor .bin",
+    invalidFwFile:"Neplatný alebo prázdny súbor firmvéru"
   },
   ru:{
     lang:"Язык",temperatureUnit:"Единицы температуры",dashboard:"Панель",setup:"Настройки",setupTitle:"Настройка Wi-Fi и MQTT",
@@ -216,7 +241,12 @@ const LANGUAGES={
     currentVersion:"Текущая версия",latestVersion:"Последняя версия",downloadOta:"Скачать OTA (.bin)",
     openRelease:"Открыть релиз",wifiRequired:"Требуется подключение Wi-Fi",notCheckedYet:"Ещё не проверялось",
     manualUploadTitle:"Загрузить прошивку (.bin)",
-    standby:"Ожидание",wakeUp:"Разбудить",standbyBanner:"Режим ожидания активен — LCD выключен. Запустите камеру или нажмите Разбудить."
+    standby:"Ожидание",wakeUp:"Разбудить",standbyBanner:"Режим ожидания активен — LCD выключен. Запустите камеру или нажмите Разбудить.",
+    uploadingFw:"Загрузка прошивки…",verifyingReboot:"Загружено, перезагрузка ESP32…",
+    waitingReconnect:"Ожидание подключения (GD32 также может обновляться)…",
+    updateComplete:"Обновление завершено!",redirecting:"Переход к панели…",
+    backToDashboard:"К панели",selectFileFirst:"Сначала выберите файл .bin",
+    invalidFwFile:"Недопустимый или пустой файл прошивки"
   },
   fr:{
     lang:"Langue",temperatureUnit:"Unité de température",dashboard:"Tableau de bord",setup:"Réglages",setupTitle:"Configuration Wi-Fi et MQTT",
@@ -252,7 +282,12 @@ const LANGUAGES={
     currentVersion:"Version actuelle",latestVersion:"Dernière version",downloadOta:"Télécharger OTA (.bin)",
     openRelease:"Ouvrir la version",wifiRequired:"Connexion Wi-Fi requise",notCheckedYet:"Pas encore vérifié",
     manualUploadTitle:"Importer le firmware (.bin)",
-    standby:"Veille",wakeUp:"Réveiller",standbyBanner:"Mode veille actif — LCD éteint. Lancez une chambre ou appuyez sur Réveiller."
+    standby:"Veille",wakeUp:"Réveiller",standbyBanner:"Mode veille actif — LCD éteint. Lancez une chambre ou appuyez sur Réveiller.",
+    uploadingFw:"Envoi du firmware…",verifyingReboot:"Envoyé, redémarrage de l’ESP32…",
+    waitingReconnect:"En attente de reconnexion (le GD32 peut aussi se mettre à jour)…",
+    updateComplete:"Mise à jour terminée !",redirecting:"Redirection vers le tableau de bord…",
+    backToDashboard:"Retour au tableau de bord",selectFileFirst:"Sélectionnez d’abord un fichier .bin",
+    invalidFwFile:"Fichier firmware invalide ou vide"
   },
   es:{
     lang:"Idioma",temperatureUnit:"Unidad de temperatura",dashboard:"Panel",setup:"Ajustes",setupTitle:"Configuración de Wi-Fi y MQTT",
@@ -288,7 +323,12 @@ const LANGUAGES={
     currentVersion:"Versión actual",latestVersion:"Última versión",downloadOta:"Descargar OTA (.bin)",
     openRelease:"Abrir release",wifiRequired:"Se requiere conexión Wi-Fi",notCheckedYet:"Sin comprobar aún",
     manualUploadTitle:"Subir firmware (.bin)",
-    standby:"Espera",wakeUp:"Despertar",standbyBanner:"Modo espera activo — LCD apagado. Inicia una cámara o pulsa Despertar."
+    standby:"Espera",wakeUp:"Despertar",standbyBanner:"Modo espera activo — LCD apagado. Inicia una cámara o pulsa Despertar.",
+    uploadingFw:"Subiendo firmware…",verifyingReboot:"Subido, reiniciando ESP32…",
+    waitingReconnect:"Esperando reconexión (GD32 también puede actualizarse)…",
+    updateComplete:"¡Actualización completada!",redirecting:"Redirigiendo al panel…",
+    backToDashboard:"Volver al panel",selectFileFirst:"Primero selecciona un archivo .bin",
+    invalidFwFile:"Archivo de firmware inválido o vacío"
   }
 };
 let currentLanguage="cs";
