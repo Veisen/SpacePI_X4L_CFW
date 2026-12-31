@@ -59,10 +59,14 @@ class HttpDryerHeater:
         self.poll_interval = config.getfloat("poll_interval", 2.0, minval=1.0)
         self.min_temp = config.getfloat("min_temp", 0.0)
         self.max_temp = config.getfloat("max_temp", 70.0)
+        self.rh_finish = bool(config.getint("rh_finish", 0, minval=0, maxval=1)) if hasattr(config, "getint") else False
+        self.rh_target = config.getfloat("rh_target", 20.0)
         if not math.isfinite(self.min_temp) or not math.isfinite(self.max_temp):
             raise config.error("min_temp and max_temp must be finite")
         if self.min_temp > self.max_temp:
             raise config.error("min_temp must be <= max_temp")
+        if not math.isfinite(self.rh_target) or self.rh_target < 5.0 or self.rh_target > 60.0:
+            raise config.error("rh_target must be between 5.0 and 60.0")
 
         self.minutes = self.default_minutes
         self.temp = 0.0
@@ -238,6 +242,13 @@ class HttpDryerHeater:
             except Exception as exc:
                 logging.warning("http_dryer %s POST %s failed: %s", self.short_name, path, exc)
 
+    def _build_set_path(self, target, mins):
+        path = f"/api/set?zone={self.zone}&target={target:.1f}&minutes={mins}&fan=1"
+        if getattr(self, "rh_finish", False):
+            rh_t = float(getattr(self, "rh_target", 20.0))
+            path += f"&rh_finish=1&rh_target={rh_t:.1f}"
+        return path
+
     def _post_async(self, path):
         self._cmd_queue.put(path)
 
@@ -259,9 +270,7 @@ class HttpDryerHeater:
             if active_target >= 1.0:
                 self._post_async(f"/api/stop?zone={self.zone}")
         elif active_target >= 1.0:
-            self._post_async(
-                f"/api/set?zone={self.zone}&target={active_target:.1f}&minutes={mins}&fan=1"
-            )
+            self._post_async(self._build_set_path(active_target, mins))
 
     def cmd_SET_PIN(self, gcmd):
         hours = gcmd.get_float("VALUE", minval=0.0, maxval=self.max_hours)
@@ -310,9 +319,7 @@ class HttpDryerHeater:
                 mins = self.minutes
                 self.remaining_s = mins * 60
                 self._optimistic_until = time.monotonic() + 3.0
-            self._post_async(
-                f"/api/set?zone={self.zone}&target={deg:.1f}&minutes={mins}&fan=1"
-            )
+            self._post_async(self._build_set_path(deg, mins))
 
     def get_temp(self, eventtime):
         with self._lock:

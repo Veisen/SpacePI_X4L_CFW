@@ -334,6 +334,29 @@ class HttpDryerStatusTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite"):
             heater.cmd_SET_HEATER_TEMPERATURE(FakeGcmd(float("nan")))
 
+    def test_set_temp_appends_optional_rh_finish_params(self):
+        heater = HttpDryerHeater.__new__(HttpDryerHeater)
+        heater._lock = threading.Lock()
+        heater.zone = 1
+        heater.min_temp = 0.0
+        heater.max_temp = 70.0
+        heater.default_minutes = 360
+        heater.minutes = 240
+        heater.target = 0.0
+        heater.power = 0.0
+        heater.remaining_s = 0
+        heater._optimistic_until = 0.0
+        heater.rh_finish = True
+        heater.rh_target = 22.5
+        posted = []
+        heater._post_async = posted.append
+
+        heater.set_temp(55.0)
+        self.assertEqual(
+            posted,
+            ["/api/set?zone=1&target=55.0&minutes=240&fan=1&rh_finish=1&rh_target=22.5"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
