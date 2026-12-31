@@ -1,0 +1,293 @@
+#pragma once
+
+static const char LANGUAGE_SCRIPT[] PROGMEM = R"LANG(
+const LANGUAGES={
+  cs:{
+    lang:"Jazyk",temperatureUnit:"Jednotky teploty",dashboard:"Ovládání",setup:"Nastavení",setupTitle:"Průvodce Wi-Fi a MQTT",
+    ota:"Aktualizace",firmwareUpdate:"Aktualizace firmware",updateRestarting:"OK, restartuji…",updateFailed:"CHYBA AKTUALIZACE",
+    appTitle:"Filament Dryer",wifi:"Wi-Fi",highTemp:"VYSOKÁ TEPLOTA",
+    profiles:"Programovatelné profily",count:"Počet",saveCount:"Uložit počet",stopAll:"STOP VŠE",
+    left:"Levá komora (L)",right:"Pravá komora (R)",target:"Cíl",remaining:"Zbývá",phase:"Fáze",
+    ready:"PŘIPRAVENO",preheat:"PŘEDEHŘEV",drying:"SUŠENÍ",rhFinish:"DOUŠUŠOVÁNÍ",
+    ntc:"NTC",ptc:"PTC",fan:"VENTILÁTOR",start:"Start",minutes:"min",
+    rhFinishCheck:"Dodušovat do RH ≤",calibrationT:"Kalibrace T",calibrate:"Kalibrovat",
+    auto:"Auto ≥",save:"Uložit",stop:"STOP",presetName:"Název",humidity:"Vlhkost",
+    sensorUnavailable:"RH ČIDLO NEDOSTUPNÉ",on:"ZAP",off:"VYP",
+    gd32Online:"GD32 ONLINE",gd32Offline:"GD32 OFFLINE",httpError:"CHYBA HTTP",
+    loadingNetworks:"-- načítám --",chooseNetwork:"-- vyber --",wifiNetwork:"Wi-Fi síť",
+    ssid:"SSID",wifiPassword:"Heslo Wi-Fi",hostname:"Název zařízení",otaPassword:"OTA heslo",
+    mqttBroker:"MQTT broker (prázdné = vypnuto)",mqttPort:"MQTT port",mqttUser:"MQTT uživatel",
+    mqttPassword:"MQTT heslo",mqttBase:"Základní MQTT téma",
+    highTempWarning:"Vysoká teplota (až 90 °C / 194 °F, nouzový limit 105 °C / 221 °F – na vlastní riziko!)",
+    saveConnect:"Uložit a připojit",scanWifi:"Hledat Wi-Fi",savedConnecting:"Uloženo, připojuji k Wi-Fi…",
+    upload:"Nahrát",languageSaveFailed:"Jazyk se nepodařilo uložit.",unitSaveFailed:"Jednotku se nepodařilo uložit.",
+    presetSaveFailed:"Profil se nepodařilo uložit.",countSaveFailed:"Počet profilů se nepodařilo uložit.",
+    calibrationFailed:"Kalibraci se nepodařilo uložit.",
+    fault0:"BEZ CHYBY",fault1:"WATCHDOG",fault2:"ČAS VYPRŠEL",fault3:"PŘEHŘÁTÍ",
+    fault4:"ČIDLO",fault5:"RH ČAS",fault6:"PŘEDEHŘEV ČAS",fault7:"NETOPÍ",
+    fault8:"TOPÍ STÁLE",faultUnknown:"NEZNÁMÁ CHYBA"
+  },
+  en:{
+    lang:"Language",temperatureUnit:"Temperature unit",dashboard:"Dashboard",setup:"Settings",setupTitle:"Wi-Fi & MQTT setup",
+    ota:"Update",firmwareUpdate:"Firmware update",updateRestarting:"OK, restarting…",updateFailed:"UPDATE ERROR",
+    appTitle:"Filament Dryer",wifi:"Wi-Fi",highTemp:"HIGH TEMP",
+    profiles:"Programmable profiles",count:"Count",saveCount:"Save count",stopAll:"STOP ALL",
+    left:"Left chamber (L)",right:"Right chamber (R)",target:"Target",remaining:"Remaining",phase:"Phase",
+    ready:"READY",preheat:"PREHEAT",drying:"DRYING",rhFinish:"RH FINISH",
+    ntc:"NTC",ptc:"PTC",fan:"FAN",start:"Start",minutes:"min",
+    rhFinishCheck:"Finish at RH ≤",calibrationT:"Temperature calibration",calibrate:"Calibrate",
+    auto:"Auto ≥",save:"Save",stop:"STOP",presetName:"Name",humidity:"Humidity",
+    sensorUnavailable:"RH SENSOR UNAVAILABLE",on:"ON",off:"OFF",
+    gd32Online:"GD32 ONLINE",gd32Offline:"GD32 OFFLINE",httpError:"HTTP ERROR",
+    loadingNetworks:"-- scanning --",chooseNetwork:"-- select --",wifiNetwork:"Wi-Fi network",
+    ssid:"SSID",wifiPassword:"Wi-Fi password",hostname:"Hostname",otaPassword:"OTA password",
+    mqttBroker:"MQTT broker (blank = disabled)",mqttPort:"MQTT port",mqttUser:"MQTT user",
+    mqttPassword:"MQTT password",mqttBase:"MQTT base topic",
+    highTempWarning:"High-temperature override (up to 90 °C / 194 °F, emergency limit 105 °C / 221 °F — at your own risk!)",
+    saveConnect:"Save and connect",scanWifi:"Scan Wi-Fi",savedConnecting:"Saved; connecting to Wi-Fi…",
+    upload:"Upload",languageSaveFailed:"Could not save language.",unitSaveFailed:"Could not save temperature unit.",
+    presetSaveFailed:"Could not save preset.",countSaveFailed:"Could not save profile count.",
+    calibrationFailed:"Could not save calibration.",
+    fault0:"NO FAULT",fault1:"WATCHDOG",fault2:"TIME EXPIRED",fault3:"OVERTEMP",
+    fault4:"SENSOR",fault5:"RH TIMEOUT",fault6:"PREHEAT TIMEOUT",fault7:"NO HEAT",
+    fault8:"HEATER STUCK ON",faultUnknown:"UNKNOWN FAULT"
+  },
+  de:{
+    lang:"Sprache",temperatureUnit:"Temperatureinheit",dashboard:"Übersicht",setup:"Einstellungen",setupTitle:"WLAN- und MQTT-Einrichtung",
+    ota:"Update",firmwareUpdate:"Firmware-Update",updateRestarting:"OK, Neustart…",updateFailed:"UPDATE-FEHLER",
+    appTitle:"Filament Dryer",wifi:"WLAN",highTemp:"HOHE TEMP.",
+    profiles:"Trocknungsprofile",count:"Anzahl",saveCount:"Anzahl speichern",stopAll:"ALLE STOPPEN",
+    left:"Linke Kammer (L)",right:"Rechte Kammer (R)",target:"Soll",remaining:"Restzeit",phase:"Phase",
+    ready:"BEREIT",preheat:"VORHEIZEN",drying:"TROCKNEN",rhFinish:"RH-ENDE",
+    ntc:"NTC",ptc:"PTC",fan:"LÜFTER",start:"Start",minutes:"Min.",
+    rhFinishCheck:"Ende bei RH ≤",calibrationT:"Temperaturkalibrierung",calibrate:"Kalibrieren",
+    auto:"Auto ≥",save:"Speichern",stop:"STOPP",presetName:"Name",humidity:"Feuchte",
+    sensorUnavailable:"RH-SENSOR NICHT VERFÜGBAR",on:"EIN",off:"AUS",
+    gd32Online:"GD32 ONLINE",gd32Offline:"GD32 OFFLINE",httpError:"HTTP-FEHLER",
+    loadingNetworks:"-- suche --",chooseNetwork:"-- auswählen --",wifiNetwork:"WLAN-Netz",
+    ssid:"SSID",wifiPassword:"WLAN-Passwort",hostname:"Gerätename",otaPassword:"OTA-Passwort",
+    mqttBroker:"MQTT-Broker (leer = aus)",mqttPort:"MQTT-Port",mqttUser:"MQTT-Benutzer",
+    mqttPassword:"MQTT-Passwort",mqttBase:"MQTT-Basisthema",
+    highTempWarning:"Temperatur-Override (bis 90 °C / 194 °F, Notgrenze 105 °C / 221 °F – auf eigene Gefahr!)",
+    saveConnect:"Speichern und verbinden",scanWifi:"WLAN suchen",savedConnecting:"Gespeichert; WLAN-Verbindung wird hergestellt…",
+    upload:"Hochladen",languageSaveFailed:"Sprache konnte nicht gespeichert werden.",unitSaveFailed:"Temperatureinheit konnte nicht gespeichert werden.",
+    presetSaveFailed:"Profil konnte nicht gespeichert werden.",countSaveFailed:"Profilanzahl konnte nicht gespeichert werden.",
+    calibrationFailed:"Kalibrierung konnte nicht gespeichert werden.",
+    fault0:"KEIN FEHLER",fault1:"WATCHDOG",fault2:"ZEIT ABGELAUFEN",fault3:"ÜBERTEMPERATUR",
+    fault4:"SENSOR",fault5:"RH-ZEITLIMIT",fault6:"AUFWÄRMZEIT",fault7:"HEIZT NICHT",
+    fault8:"HEIZUNG AN",faultUnknown:"UNBEKANNTER FEHLER"
+  },
+  pl:{
+    lang:"Język",temperatureUnit:"Jednostka temperatury",dashboard:"Panel",setup:"Ustawienia",setupTitle:"Konfiguracja Wi-Fi i MQTT",
+    ota:"Aktualizacja",firmwareUpdate:"Aktualizacja firmware",updateRestarting:"OK, ponowne uruchamianie…",updateFailed:"BŁĄD AKTUALIZACJI",
+    appTitle:"Filament Dryer",wifi:"Wi-Fi",highTemp:"WYS. TEMP.",
+    profiles:"Profile suszenia",count:"Liczba",saveCount:"Zapisz liczbę",stopAll:"STOP WSZYSTKO",
+    left:"Lewa komora (L)",right:"Prawa komora (R)",target:"Cel",remaining:"Pozostało",phase:"Etap",
+    ready:"GOTOWE",preheat:"NAGRZEW.",drying:"SUSZENIE",rhFinish:"KONIEC RH",
+    ntc:"NTC",ptc:"PTC",fan:"WENT.",start:"Start",minutes:"min",
+    rhFinishCheck:"Zakończ przy RH ≤",calibrationT:"Kalibracja temp.",calibrate:"Kalibruj",
+    auto:"Auto ≥",save:"Zapisz",stop:"STOP",presetName:"Nazwa",humidity:"Wilgotność",
+    sensorUnavailable:"CZUJNIK RH NIEDOSTĘPNY",on:"WŁ.",off:"WYŁ.",
+    gd32Online:"GD32 ONLINE",gd32Offline:"GD32 OFFLINE",httpError:"BŁĄD HTTP",
+    loadingNetworks:"-- skanowanie --",chooseNetwork:"-- wybierz --",wifiNetwork:"Sieć Wi-Fi",
+    ssid:"SSID",wifiPassword:"Hasło Wi-Fi",hostname:"Nazwa hosta",otaPassword:"Hasło OTA",
+    mqttBroker:"Broker MQTT (puste = wył.)",mqttPort:"Port MQTT",mqttUser:"Użytkownik MQTT",
+    mqttPassword:"Hasło MQTT",mqttBase:"Temat bazowy MQTT",
+    highTempWarning:"Limit temperatury (do 90 °C / 194 °F, awaryjny 105 °C / 221 °F – na własne ryzyko!)",
+    saveConnect:"Zapisz i połącz",scanWifi:"Skanuj Wi-Fi",savedConnecting:"Zapisano; łączenie z Wi-Fi…",
+    upload:"Wyślij",languageSaveFailed:"Nie udało się zapisać języka.",unitSaveFailed:"Nie udało się zapisać jednostki temperatury.",
+    presetSaveFailed:"Nie udało się zapisać profilu.",countSaveFailed:"Nie udało się zapisać liczby profili.",
+    calibrationFailed:"Nie udało się zapisać kalibracji.",
+    fault0:"BRAK BŁĘDU",fault1:"WATCHDOG",fault2:"KONIEC CZASU",fault3:"PRZEGRZANIE",
+    fault4:"CZUJNIK",fault5:"LIMIT RH",fault6:"LIMIT GRZANIA",fault7:"BRAK GRZANIA",
+    fault8:"GRZAŁKA ON",faultUnknown:"NIEZNANY BŁĄD"
+  },
+  sk:{
+    lang:"Jazyk",temperatureUnit:"Jednotky teploty",dashboard:"Ovládanie",setup:"Nastavenia",setupTitle:"Nastavenie Wi-Fi a MQTT",
+    ota:"Aktualizácia",firmwareUpdate:"Aktualizácia firmvéru",updateRestarting:"OK, reštartujem…",updateFailed:"CHYBA AKTUALIZÁCIE",
+    appTitle:"Filament Dryer",wifi:"Wi-Fi",highTemp:"VYS. TEPLOTA",
+    profiles:"Profily sušenia",count:"Počet",saveCount:"Uložiť počet",stopAll:"STOP VŠETKO",
+    left:"Ľavá komora (L)",right:"Pravá komora (R)",target:"Cieľ",remaining:"Zostáva",phase:"Fáza",
+    ready:"PRIPRAVENÉ",preheat:"PREDOHREV",drying:"SUŠENIE",rhFinish:"DOUŠUŠENIE RH",
+    ntc:"NTC",ptc:"PTC",fan:"VENTILÁTOR",start:"Štart",minutes:"min",
+    rhFinishCheck:"Ukončiť pri RH ≤",calibrationT:"Kalibrácia teploty",calibrate:"Kalibrovať",
+    auto:"Auto ≥",save:"Uložiť",stop:"STOP",presetName:"Názov",humidity:"Vlhkosť",
+    sensorUnavailable:"RH SNÍMAČ NEDOSTUPNÝ",on:"ZAP",off:"VYP",
+    gd32Online:"GD32 ONLINE",gd32Offline:"GD32 OFFLINE",httpError:"CHYBA HTTP",
+    loadingNetworks:"-- vyhľadávam --",chooseNetwork:"-- vybrať --",wifiNetwork:"Wi-Fi sieť",
+    ssid:"SSID",wifiPassword:"Heslo Wi-Fi",hostname:"Názov zariadenia",otaPassword:"Heslo OTA",
+    mqttBroker:"MQTT broker (prázdne = vypnuté)",mqttPort:"MQTT port",mqttUser:"Používateľ MQTT",
+    mqttPassword:"Heslo MQTT",mqttBase:"Základná MQTT téma",
+    highTempWarning:"Vysoká teplota (do 90 °C / 194 °F, núdzový limit 105 °C / 221 °F – na vlastné riziko!)",
+    saveConnect:"Uložiť a pripojiť",scanWifi:"Hľadať Wi-Fi",savedConnecting:"Uložené; pripájam k Wi-Fi…",
+    upload:"Nahrať",languageSaveFailed:"Jazyk sa nepodarilo uložiť.",unitSaveFailed:"Jednotku sa nepodarilo uložiť.",
+    presetSaveFailed:"Profil sa nepodarilo uložiť.",countSaveFailed:"Počet profilov sa nepodarilo uložiť.",
+    calibrationFailed:"Kalibráciu sa nepodarilo uložiť.",
+    fault0:"BEZ CHYBY",fault1:"WATCHDOG",fault2:"ČAS VYPRŠAL",fault3:"PREHRIATIE",
+    fault4:"SNÍMAČ",fault5:"RH ČAS",fault6:"PREDOHREV ČAS",fault7:"NEKÚRI",
+    fault8:"KÚRI STÁLE",faultUnknown:"NEZNÁMA CHYBA"
+  },
+  ru:{
+    lang:"Язык",temperatureUnit:"Единицы температуры",dashboard:"Панель",setup:"Настройки",setupTitle:"Настройка Wi-Fi и MQTT",
+    ota:"Обновление",firmwareUpdate:"Обновление прошивки",updateRestarting:"OK, перезагрузка…",updateFailed:"ОШИБКА ОБНОВЛЕНИЯ",
+    appTitle:"Filament Dryer",wifi:"Wi-Fi",highTemp:"ВЫС. ТЕМП.",
+    profiles:"Профили сушки",count:"Количество",saveCount:"Сохранить число",stopAll:"СТОП ВСЁ",
+    left:"Левая камера (L)",right:"Правая камера (R)",target:"Цель",remaining:"Осталось",phase:"Этап",
+    ready:"ГОТОВО",preheat:"ПРЕДНАГРЕВ",drying:"СУШКА",rhFinish:"ФИНИШ RH",
+    ntc:"NTC",ptc:"PTC",fan:"ВЕНТИЛЯТОР",start:"Старт",minutes:"мин",
+    rhFinishCheck:"Завершить при RH ≤",calibrationT:"Калибровка температуры",calibrate:"Калибровать",
+    auto:"Авто ≥",save:"Сохранить",stop:"СТОП",presetName:"Название",humidity:"Влажность",
+    sensorUnavailable:"ДАТЧИК RH НЕДОСТУПЕН",on:"ВКЛ",off:"ВЫКЛ",
+    gd32Online:"GD32 В СЕТИ",gd32Offline:"GD32 НЕ В СЕТИ",httpError:"ОШИБКА HTTP",
+    loadingNetworks:"-- поиск --",chooseNetwork:"-- выбрать --",wifiNetwork:"Сеть Wi-Fi",
+    ssid:"SSID",wifiPassword:"Пароль Wi-Fi",hostname:"Имя устройства",otaPassword:"Пароль OTA",
+    mqttBroker:"Брокер MQTT (пусто = выкл.)",mqttPort:"Порт MQTT",mqttUser:"Пользователь MQTT",
+    mqttPassword:"Пароль MQTT",mqttBase:"Базовая тема MQTT",
+    highTempWarning:"Высокая температура (до 90 °C / 194 °F, аварийный предел 105 °C / 221 °F — на свой риск!)",
+    saveConnect:"Сохранить и подключить",scanWifi:"Поиск Wi-Fi",savedConnecting:"Сохранено; подключение к Wi-Fi…",
+    upload:"Загрузить",languageSaveFailed:"Не удалось сохранить язык.",unitSaveFailed:"Не удалось сохранить единицы температуры.",
+    presetSaveFailed:"Не удалось сохранить профиль.",countSaveFailed:"Не удалось сохранить число профилей.",
+    calibrationFailed:"Не удалось сохранить калибровку.",
+    fault0:"НЕТ ОШИБКИ",fault1:"WATCHDOG",fault2:"ВРЕМЯ ВЫШЛО",fault3:"ПЕРЕГРЕВ",
+    fault4:"ДАТЧИК",fault5:"ЛИМИТ RH",fault6:"ЛИМИТ НАГРЕВА",fault7:"НЕТ НАГРЕВА",
+    fault8:"НАГРЕВ ВКЛ",faultUnknown:"НЕИЗВЕСТНАЯ ОШИБКА"
+  },
+  fr:{
+    lang:"Langue",temperatureUnit:"Unité de température",dashboard:"Tableau de bord",setup:"Réglages",setupTitle:"Configuration Wi-Fi et MQTT",
+    ota:"Mise à jour",firmwareUpdate:"Mise à jour du firmware",updateRestarting:"OK, redémarrage…",updateFailed:"ÉCHEC DE LA MISE À JOUR",
+    appTitle:"Filament Dryer",wifi:"Wi-Fi",highTemp:"TEMP. ÉLEVÉE",
+    profiles:"Profils de séchage",count:"Nombre",saveCount:"Enregistrer le nombre",stopAll:"TOUT ARRÊTER",
+    left:"Chambre gauche (L)",right:"Chambre droite (R)",target:"Cible",remaining:"Restant",phase:"Phase",
+    ready:"PRÊT",preheat:"PRÉCHAUFF.",drying:"SÉCHAGE",rhFinish:"FIN RH",
+    ntc:"NTC",ptc:"PTC",fan:"VENTIL.",start:"Démarrer",minutes:"min",
+    rhFinishCheck:"Finir à RH ≤",calibrationT:"Étalonnage temp.",calibrate:"Étalonner",
+    auto:"Auto ≥",save:"Enregistrer",stop:"ARRÊT",presetName:"Nom",humidity:"Humidité",
+    sensorUnavailable:"CAPTEUR RH INDISPONIBLE",on:"MARCHE",off:"ARRÊT",
+    gd32Online:"GD32 EN LIGNE",gd32Offline:"GD32 HORS LIGNE",httpError:"ERREUR HTTP",
+    loadingNetworks:"-- recherche --",chooseNetwork:"-- choisir --",wifiNetwork:"Réseau Wi-Fi",
+    ssid:"SSID",wifiPassword:"Mot de passe Wi-Fi",hostname:"Nom d’hôte",otaPassword:"Mot de passe OTA",
+    mqttBroker:"Broker MQTT (vide = désactivé)",mqttPort:"Port MQTT",mqttUser:"Utilisateur MQTT",
+    mqttPassword:"Mot de passe MQTT",mqttBase:"Sujet MQTT de base",
+    highTempWarning:"Limite haute (jusqu’à 90 °C / 194 °F, urgence 105 °C / 221 °F — à vos risques !)",
+    saveConnect:"Enregistrer et connecter",scanWifi:"Rechercher le Wi-Fi",savedConnecting:"Enregistré ; connexion au Wi-Fi…",
+    upload:"Envoyer",languageSaveFailed:"Impossible d’enregistrer la langue.",unitSaveFailed:"Impossible d’enregistrer l’unité de température.",
+    presetSaveFailed:"Impossible d’enregistrer le profil.",countSaveFailed:"Impossible d’enregistrer le nombre de profils.",
+    calibrationFailed:"Impossible d’enregistrer l’étalonnage.",
+    fault0:"AUCUNE ERREUR",fault1:"WATCHDOG",fault2:"TEMPS ÉCOULÉ",fault3:"SURCHAUFFE",
+    fault4:"CAPTEUR",fault5:"DÉLAI RH",fault6:"DÉLAI CHAUFFE",fault7:"NE CHAUFFE PAS",
+    fault8:"CHAUFFE ACTIVE",faultUnknown:"ERREUR INCONNUE"
+  },
+  es:{
+    lang:"Idioma",temperatureUnit:"Unidad de temperatura",dashboard:"Panel",setup:"Ajustes",setupTitle:"Configuración de Wi-Fi y MQTT",
+    ota:"Actualización",firmwareUpdate:"Actualización del firmware",updateRestarting:"OK, reiniciando…",updateFailed:"ERROR DE ACTUALIZACIÓN",
+    appTitle:"Filament Dryer",wifi:"Wi-Fi",highTemp:"TEMP. ALTA",
+    profiles:"Perfiles de secado",count:"Cantidad",saveCount:"Guardar cantidad",stopAll:"DETENER TODO",
+    left:"Cámara izquierda (L)",right:"Cámara derecha (R)",target:"Objetivo",remaining:"Restante",phase:"Fase",
+    ready:"LISTO",preheat:"PRECALENT.",drying:"SECANDO",rhFinish:"FIN RH",
+    ntc:"NTC",ptc:"PTC",fan:"VENTILADOR",start:"Iniciar",minutes:"min",
+    rhFinishCheck:"Finalizar con RH ≤",calibrationT:"Calibración temp.",calibrate:"Calibrar",
+    auto:"Auto ≥",save:"Guardar",stop:"PARAR",presetName:"Nombre",humidity:"Humedad",
+    sensorUnavailable:"SENSOR RH NO DISPONIBLE",on:"ON",off:"OFF",
+    gd32Online:"GD32 EN LÍNEA",gd32Offline:"GD32 SIN CONEXIÓN",httpError:"ERROR HTTP",
+    loadingNetworks:"-- buscando --",chooseNetwork:"-- elegir --",wifiNetwork:"Red Wi-Fi",
+    ssid:"SSID",wifiPassword:"Contraseña Wi-Fi",hostname:"Nombre del host",otaPassword:"Contraseña OTA",
+    mqttBroker:"Broker MQTT (vacío = desactivado)",mqttPort:"Puerto MQTT",mqttUser:"Usuario MQTT",
+    mqttPassword:"Contraseña MQTT",mqttBase:"Tema base MQTT",
+    highTempWarning:"Límite alto (hasta 90 °C / 194 °F, emergencia 105 °C / 221 °F — bajo su responsabilidad)",
+    saveConnect:"Guardar y conectar",scanWifi:"Buscar Wi-Fi",savedConnecting:"Guardado; conectando a Wi-Fi…",
+    upload:"Subir",languageSaveFailed:"No se pudo guardar el idioma.",unitSaveFailed:"No se pudo guardar la unidad de temperatura.",
+    presetSaveFailed:"No se pudo guardar el perfil.",countSaveFailed:"No se pudo guardar la cantidad de perfiles.",
+    calibrationFailed:"No se pudo guardar la calibración.",
+    fault0:"SIN FALLO",fault1:"WATCHDOG",fault2:"TIEMPO AGOTADO",fault3:"SOBRETEMPERATURA",
+    fault4:"SENSOR",fault5:"LÍMITE RH",fault6:"LÍMITE CALOR",fault7:"NO CALIENTA",
+    fault8:"CALEFACTOR ACTIVO",faultUnknown:"FALLO DESCONOCIDO"
+  }
+};
+let currentLanguage="cs";
+let currentTemperatureUnit="C";
+function tr(key){return (LANGUAGES[currentLanguage]||LANGUAGES.cs)[key]||LANGUAGES.cs[key]||key;}
+async function setDeviceLanguage(language){
+  if(!LANGUAGES[language]) return;
+  try{
+    const response=await fetch('/api/language?lang='+encodeURIComponent(language),{method:'POST'});
+    if(!response.ok){alert(tr('languageSaveFailed'));return;}
+    currentLanguage=language;
+    applyLanguage();
+  }catch(e){alert(tr('languageSaveFailed'));}
+}
+async function setDeviceTemperatureUnit(unit){
+  if(unit!=="C"&&unit!=="F") return;
+  try{
+    const response=await fetch('/api/unit?unit='+encodeURIComponent(unit),{method:'POST'});
+    if(!response.ok){setTemperatureUnitFromDevice(currentTemperatureUnit);alert(tr('unitSaveFailed'));return;}
+    setTemperatureUnitFromDevice(unit);
+  }catch(e){setTemperatureUnitFromDevice(currentTemperatureUnit);alert(tr('unitSaveFailed'));}
+}
+function setTemperatureUnitFromDevice(unit){
+  if(unit!=="C"&&unit!=="F") return;
+  if(unit===currentTemperatureUnit){
+    document.querySelectorAll('[data-unit-select]').forEach(el=>{el.value=unit;});
+    return;
+  }
+  const previous=currentTemperatureUnit;
+  currentTemperatureUnit=unit;
+  document.querySelectorAll('[data-unit-select]').forEach(el=>{el.value=unit;});
+  document.querySelectorAll('[data-temperature-unit]').forEach(el=>{el.textContent=temperatureUnitSymbol();});
+  if(window.onTemperatureUnitChanged) window.onTemperatureUnitChanged(previous,unit);
+}
+function temperatureFromC(value){return currentTemperatureUnit==="F"?value*1.8+32:value;}
+function temperatureToC(value){return currentTemperatureUnit==="F"?(value-32)/1.8:value;}
+function temperatureDeltaFromC(value){return currentTemperatureUnit==="F"?value*1.8:value;}
+function temperatureDeltaToC(value){return currentTemperatureUnit==="F"?value/1.8:value;}
+function temperatureUnitSymbol(){return currentTemperatureUnit==="F"?"°F":"°C";}
+function setLocaleFromDevice(language){
+  if(!LANGUAGES[language]||language===currentLanguage) return;
+  currentLanguage=language;
+  translateElements();
+}
+function translateElements(){
+  document.documentElement.lang=currentLanguage;
+  document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=tr(el.dataset.i18n);});
+  document.querySelectorAll('[data-i18n-title]').forEach(el=>{el.title=tr(el.dataset.i18nTitle);});
+  document.querySelectorAll('[data-temperature-unit]').forEach(el=>{el.textContent=temperatureUnitSymbol();});
+  document.querySelectorAll('[data-lang-select]').forEach(el=>{
+    el.value=currentLanguage;
+    el.onchange=()=>setDeviceLanguage(el.value);
+  });
+  document.querySelectorAll('[data-unit-select]').forEach(el=>{
+    el.value=currentTemperatureUnit;
+    el.onchange=()=>setDeviceTemperatureUnit(el.value);
+  });
+}
+function applyLanguage(){
+  translateElements();
+  if(window.onLanguageChanged) window.onLanguageChanged();
+}
+async function initLanguage(){
+  try{
+    const response=await fetch('/api/language');
+    if(response.ok){
+      const data=await response.json();
+      if(LANGUAGES[data.lang]) currentLanguage=data.lang;
+    }
+  }catch(e){console.error('Could not load device language',e);}
+  try{
+    const response=await fetch('/api/unit');
+    if(response.ok){
+      const data=await response.json();
+      if(data.unit==="C"||data.unit==="F") setTemperatureUnitFromDevice(data.unit);
+    }
+  }catch(e){console.error('Could not load device temperature unit',e);}
+  applyLanguage();
+}
+window.tr=tr;
+window.translateElements=translateElements;
+window.initLanguage=initLanguage;
+window.setLocaleFromDevice=setLocaleFromDevice;
+window.setTemperatureUnitFromDevice=setTemperatureUnitFromDevice;
+window.temperatureFromC=temperatureFromC;
+window.temperatureToC=temperatureToC;
+window.temperatureDeltaFromC=temperatureDeltaFromC;
+window.temperatureDeltaToC=temperatureDeltaToC;
+window.temperatureUnitSymbol=temperatureUnitSymbol;
+)LANG";

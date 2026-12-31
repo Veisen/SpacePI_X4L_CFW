@@ -128,6 +128,25 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
         return;
     }
 
+    if (strncmp(line, "LANG ", 5) == 0) {
+        lcd_language_t language;
+        if (strcmp(line + 5, "cs") == 0) language = LCD_LANG_CS;
+        else if (strcmp(line + 5, "en") == 0) language = LCD_LANG_EN;
+        else if (strcmp(line + 5, "de") == 0) language = LCD_LANG_DE;
+        else if (strcmp(line + 5, "pl") == 0) language = LCD_LANG_PL;
+        else if (strcmp(line + 5, "sk") == 0) language = LCD_LANG_SK;
+        else if (strcmp(line + 5, "ru") == 0) language = LCD_LANG_RU;
+        else if (strcmp(line + 5, "fr") == 0) language = LCD_LANG_FR;
+        else if (strcmp(line + 5, "es") == 0) language = LCD_LANG_ES;
+        else {
+            uart0_send_line("ERR LANG\n");
+            return;
+        }
+        lcd_panel_set_language(language);
+        uart0_send_line("OK LANG\n");
+        return;
+    }
+
     if (strncmp(line, "HITEMP ", 7) == 0) {
         bool en = (line[7] == '1');
         safety_set_high_temp(en);

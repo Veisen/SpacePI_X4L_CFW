@@ -56,7 +56,8 @@ The GD32 is the authority for heater outputs and safety. The ESP32 supplies netw
 - Preheating completes after the target is stable for 30 seconds. Optional humidity finish requires the RH target to remain satisfied for five minutes and has a four-hour extension limit.
 - Up to 12 user-configured filament profiles. Four built-in profiles are available when the ESP32 is disconnected.
 - Web UI setup wizard creates the `Filament-Dryer-Setup` access point. The dashboard provides status, calibration, profiles, and humidity-based Auto-Dry.
-- LCD temperature units can be switched between Celsius and Fahrenheit over UART (`UNIT C` / `UNIT F`).
+- Dashboard, setup, and firmware update pages support Czech, English, German, Polish, Slovak, Russian, French, or Spanish. The device-wide choice is stored on the ESP32; LCD labels use short transliterations where the segment display supports them.
+- Temperature units are selected device-wide in the web UI. The ESP32 stores the selection and sends it to the LCD; the LCD and web UI support both Celsius and Fahrenheit.
 - ESP32 OTA uploads can include and automatically flash the matching GD32 application.
 
 ### Safety behavior
@@ -70,11 +71,26 @@ The GD32 is the authority for heater outputs and safety. The ESP32 supplies netw
 
 The RH finish target is adjustable from 5% to 60% RH (default 20%). AHT20 calibration offsets are limited to ±5 °C and ±15 RH percentage points; they affect normal readings and control, not raw NTC overtemperature protection. Calibration and profiles are stored by the ESP32 and sent to the GD32.
 
+### LCD and local controls
+
+The LCD shows the selected chamber (L/R), temperature, humidity, remaining time, and status. Select Celsius or Fahrenheit using the temperature-unit selector in the web UI; the setting is saved by the ESP32 and synchronized to the LCD when the ESP32-GD32 link is active. The LCD buttons themselves do not change the unit. After a GD32 restart while the ESP32 is disconnected, the LCD uses Celsius until the ESP32 reconnects.
+
+- Short-press the L/R button to switch the selected chamber.
+- Press `SET` briefly to cycle through temperature, time, preset, humidity-finish on/off, and humidity-finish target editing. The edited digits or preset blink where supported; RH-finish mode shows its current on/off state.
+- You can also press `+` / `−` from the normal screen to start temperature editing. Use them to change the selected value: one degree in the selected unit, 30 minutes, or 1 RH percentage point. In preset mode, `+` / `−` selects a profile.
+- Hold `SET` for at least 1.5 seconds to start or stop the selected chamber.
+
+The web UI displays converted temperatures and converts entries back to Celsius before sending control commands. Temperature control and safety limits remain in Celsius internally; HTTP and MQTT temperature values also remain in Celsius for API compatibility.
+
 ### HTTP and MQTT quick reference
 
 The HTTP API is available on the ESP32 on the local network:
 
 ```text
+GET  /api/language
+POST /api/language?lang=en
+GET  /api/unit
+POST /api/unit?unit=F
 GET  /api/status
 POST /api/set?zone=L&target=60&minutes=240&fan=1
 POST /api/stop?zone=L

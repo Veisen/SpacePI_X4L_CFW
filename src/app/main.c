@@ -10,7 +10,7 @@ extern uint32_t millis_now(void);
 extern int uart0_read_line(char *buf, int max_len);
 extern uint8_t hw_buttons_poll(uint32_t now_ms);
 extern void uart0_send_line(const char *s);
-extern void hw_watchdog_init(void);
+extern bool hw_watchdog_init(void);
 extern void hw_watchdog_feed(void);
 
 static void send_btn_apply(uint8_t ch, float temp_c, uint32_t dur_s,
@@ -55,7 +55,19 @@ int main(void) {
     uint32_t last_1s = now;
     uint8_t active_zone = 0u;
     bool link_was_up = false;
-    hw_watchdog_init();
+    if (!hw_watchdog_init()) {
+        safety_stop_all(&state, FAULT_WATCHDOG);
+        uint32_t last_sensor_poll = now;
+        for (;;) {
+            now = millis_now();
+            if ((now - last_sensor_poll) >= 1000u) {
+                last_sensor_poll += 1000u;
+                sensors_poll(&state);
+            }
+            safety_evaluate(&state, now);
+            lcd_panel_tick(&state, now);
+        }
+    }
 
     for (;;) {
         hw_watchdog_feed();
@@ -136,7 +148,8 @@ int main(void) {
 
                 if (edit_mode[active_zone] == LCD_EDIT_TEMP) {
                     float max_t = safety_get_soft_max_c();
-                    float t = loc_set[active_zone] + (float)dir;
+                    float temp_step_c = lcd_panel_is_fahrenheit() ? (5.0f / 9.0f) : 1.0f;
+                    float t = loc_set[active_zone] + ((float)dir * temp_step_c);
                     if (t < 35.0f) t = 35.0f;
                     if (t > max_t) t = max_t;
                     loc_set[active_zone] = t;
@@ -178,7 +191,7 @@ int main(void) {
                 }
             }
 
-            if (btn & 16u) { /* Dlouhý PA2: Start / Stop */
+            if (btn & 16u) { /* Dlouhý PA5 / gear: Start / Stop */
                 edit_mode[active_zone] = LCD_EDIT_NONE;
                 if (running) {
                     if (state.link_ok) {

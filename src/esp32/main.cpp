@@ -8,14 +8,17 @@
 #include <PubSubClient.h>
 #include <Update.h>
 #include <math.h>
+#include "localization.h"
 
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.4.0";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.4";
 static bool        g_mcu_ver_checked = false;
 static bool        g_mcu_flashing    = false;
 static bool        g_hitemp_synced   = false;
+static bool        g_lcd_language_synced = false;
+static bool        g_lcd_unit_synced = false;
 static uint32_t    g_last_ver_ms     = 0;
 
 static bool flash_embedded_mcu_fw();
@@ -57,6 +60,8 @@ struct DeviceConfig {
     String   mqtt_user;
     String   mqtt_pass;
     String   mqtt_base;
+    String   language;
+    bool     fahrenheit;
     bool     hi_temp;
 };
 
@@ -156,6 +161,12 @@ static size_t g_rx_pos = 0;
 static bool sensor_cal_valid(float temp_offset_c, float rh_offset_pct);
 static bool preset_config_valid(const PresetConfig &preset);
 
+static bool language_supported(const String &language) {
+    return language == "cs" || language == "en" || language == "de" ||
+           language == "pl" || language == "sk" || language == "ru" ||
+           language == "fr" || language == "es";
+}
+
 static float max_target_c() {
     return g_cfg.hi_temp ? 90.0f : 70.0f;
 }
@@ -216,12 +227,18 @@ static void load_config() {
     g_cfg.mqtt_user = prefs.getString("mq_user", "");
     g_cfg.mqtt_pass = prefs.getString("mq_pass", "");
     g_cfg.mqtt_base = prefs.getString("mq_base", "dryer");
+    g_cfg.language   = prefs.getString("lang", "cs");
+    g_cfg.fahrenheit = prefs.getBool("unit_f", false);
     g_cfg.hi_temp   = prefs.getBool("hi_temp", false);
     prefs.end();
 
     if (g_cfg.hostname.length() == 0) g_cfg.hostname = DEFAULT_HOSTNAME;
     if (g_cfg.mqtt_base.length() == 0) g_cfg.mqtt_base = "dryer";
     if (g_cfg.mqtt_port == 0) g_cfg.mqtt_port = 1883u;
+    if (!language_supported(g_cfg.language)) {
+        Serial.println("[LANG] Invalid saved language; using Czech");
+        g_cfg.language = "cs";
+    }
 }
 
 static void save_config(const DeviceConfig &c) {
@@ -235,8 +252,24 @@ static void save_config(const DeviceConfig &c) {
     prefs.putString("mq_user", c.mqtt_user);
     prefs.putString("mq_pass", c.mqtt_pass);
     prefs.putString("mq_base", c.mqtt_base);
+    prefs.putString("lang", c.language);
+    prefs.putBool("unit_f", c.fahrenheit);
     prefs.putBool("hi_temp", c.hi_temp);
     prefs.end();
+}
+
+static bool save_language_config(const String &language) {
+    if (!prefs.begin("dryer_cfg", false)) return false;
+    size_t written = prefs.putString("lang", language);
+    prefs.end();
+    return written != 0u;
+}
+
+static bool save_temperature_unit_config(bool fahrenheit) {
+    if (!prefs.begin("dryer_cfg", false)) return false;
+    size_t written = prefs.putBool("unit_f", fahrenheit);
+    prefs.end();
+    return written != 0u;
 }
 
 static void clear_wifi_config() {
@@ -550,6 +583,17 @@ static void gd32_send(const char *cmd) {
     DryerSerial.print('\n');
 }
 
+static void sync_lcd_language() {
+    String command = "LANG " + g_cfg.language;
+    gd32_send(command.c_str());
+    g_lcd_language_synced = true;
+}
+
+static void sync_lcd_temperature_unit() {
+    gd32_send(g_cfg.fahrenheit ? "UNIT F" : "UNIT C");
+    g_lcd_unit_synced = true;
+}
+
 static bool sensor_cal_valid(float temp_offset_c, float rh_offset_pct) {
     return isfinite(temp_offset_c) && isfinite(rh_offset_pct) &&
            temp_offset_c >= -SENSOR_TEMP_CAL_LIMIT_C &&
@@ -767,7 +811,7 @@ static size_t build_status_json(char *buf, size_t len) {
     return (size_t)snprintf(
         buf, len,
         "{"
-        "\"online\":%s,\"link_ok\":%s,\"ap_mode\":%s,\"hi_temp\":%s,\"max_t\":%.0f,\"wifi_rssi\":%d,\"uptime_s\":%lu,"
+        "\"online\":%s,\"link_ok\":%s,\"ap_mode\":%s,\"hi_temp\":%s,\"max_t\":%.0f,\"wifi_rssi\":%d,\"uptime_s\":%lu,\"language\":\"%s\",\"unit\":\"%s\","
         "\"zones\":["
         "{\"id\":0,\"name\":\"L\",\"active\":%s,\"temp_c\":%.1f,\"rh_pct\":%.1f,\"target_c\":%.1f,"
         "\"remaining_s\":%lu,\"gd32_ttl_s\":%lu,\"ptc\":%s,\"fan\":%s,\"fault\":%u,\"fault_str\":\"%s\",\"ntc_c\":%s,"
@@ -782,7 +826,8 @@ static size_t build_status_json(char *buf, size_t len) {
         "]}",
         online ? "true" : "false", g_link_ok ? "true" : "false",
         g_ap_active ? "true" : "false", g_cfg.hi_temp ? "true" : "false", max_target_c(),
-        rssi, (unsigned long)(now / 1000u),
+        rssi, (unsigned long)(now / 1000u), g_cfg.language.c_str(),
+        g_cfg.fahrenheit ? "F" : "C",
         g_plan[0].active ? "true" : "false", g_z[0].temp_c, g_z[0].rh_pct, g_z[0].target_c,
         (unsigned long)g_plan[0].remaining_s, (unsigned long)g_z[0].ttl_s,
         g_z[0].ptc_on ? "true" : "false", g_z[0].fan_on ? "true" : "false",
@@ -1235,6 +1280,57 @@ static void send_presets_json() {
     server.send(200, "application/json", body);
 }
 
+static void handle_api_language() {
+    if (server.method() == HTTP_GET) {
+        server.send(200, "application/json",
+                    String("{\"lang\":\"") + g_cfg.language + "\"}");
+        return;
+    }
+
+    String language = server.arg("lang");
+    language.toLowerCase();
+    if (!language_supported(language)) {
+        server.send(400, "application/json", "{\"error\":\"unsupported language\"}");
+        return;
+    }
+    if (!save_language_config(language)) {
+        server.send(500, "application/json", "{\"error\":\"could not persist language\"}");
+        return;
+    }
+
+    g_cfg.language = language;
+    g_lcd_language_synced = false;
+    if (gd32_is_online(millis())) sync_lcd_language();
+    server.send(200, "application/json",
+                String("{\"lang\":\"") + g_cfg.language + "\"}");
+}
+
+static void handle_api_temperature_unit() {
+    if (server.method() == HTTP_GET) {
+        server.send(200, "application/json",
+                    String("{\"unit\":\"") + (g_cfg.fahrenheit ? "F" : "C") + "\"}");
+        return;
+    }
+
+    String unit = server.arg("unit");
+    unit.toUpperCase();
+    if (unit != "C" && unit != "F") {
+        server.send(400, "application/json", "{\"error\":\"unit must be C or F\"}");
+        return;
+    }
+    bool fahrenheit = unit == "F";
+    if (!save_temperature_unit_config(fahrenheit)) {
+        server.send(500, "application/json", "{\"error\":\"could not persist temperature unit\"}");
+        return;
+    }
+
+    g_cfg.fahrenheit = fahrenheit;
+    g_lcd_unit_synced = false;
+    if (gd32_is_online(millis())) sync_lcd_temperature_unit();
+    server.send(200, "application/json",
+                String("{\"unit\":\"") + (g_cfg.fahrenheit ? "F" : "C") + "\"}");
+}
+
 static void handle_api_set() {
     if (!server.hasArg("target")) {
         server.send(400, "application/json", "{\"error\":\"missing target\"}");
@@ -1444,54 +1540,65 @@ static void handle_setup_get() {
     String page = F(
         "<!doctype html><html lang='cs'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        "<title>Wi-Fi & MQTT Wizard</title>"
+        "<title data-i18n='setupTitle'>Wi-Fi & MQTT setup</title>"
         "<style>body{font-family:system-ui,sans-serif;background:#121417;color:#e6e9ef;max-width:460px;margin:18px auto;padding:0 12px}"
         ".card{background:#1b1f24;border:1px solid #2b313a;border-radius:10px;padding:14px}"
         "label{display:block;font-size:.85em;color:#8b949e;margin-top:8px}"
         "input,select{width:100%;box-sizing:border-box;background:#0d1117;color:#fff;border:1px solid #30363d;border-radius:6px;padding:8px;margin-top:3px}"
         "button{background:#238636;color:#fff;border:0;border-radius:6px;padding:10px 14px;font-weight:600;cursor:pointer;margin-top:12px;width:100%}"
         "button.sec{background:#30363d;margin-top:6px}a{color:#58a6ff}</style></head><body>"
-        "<div class='card'><strong>Setup Wizard</strong> <span style='float:right'><a href='/'>Dashboard</a> | <a href='/update'>OTA</a></span>"
+        "<div class='card'><div><strong data-i18n='setupTitle'>Wi-Fi & MQTT setup</strong>"
+        "<span style='float:right'><a href='/' data-i18n='dashboard'>Dashboard</a> | "
+        "<a href='/update' data-i18n='ota'>Update</a></span></div>"
+        "<label><span data-i18n='lang'>Language</span><select data-lang-select>"
+        "<option value='cs'>Čeština</option><option value='en'>English</option>"
+        "<option value='de'>Deutsch</option><option value='pl'>Polski</option>"
+        "<option value='sk'>Slovenčina</option><option value='ru'>Русский</option>"
+        "<option value='fr'>Français</option><option value='es'>Español</option>"
+        "</select></label>"
+        "<label><span data-i18n='temperatureUnit'>Temperature unit</span><select data-unit-select>"
+        "<option value='C'>°C</option><option value='F'>°F</option></select></label>"
         "<form method='POST' action='/setup'>"
-        "<label>Wi-Fi síť <select id='netSel' onchange='ssid.value=this.value'><option value=''>-- načítám --</option></select></label>"
-        "<label>SSID <input id='ssid' name='ssid' value='");
+        "<label><span data-i18n='wifiNetwork'>Wi-Fi network</span>"
+        "<select id='netSel' onchange='ssid.value=this.value'><option value='' data-i18n='loadingNetworks'>-- scanning --</option></select></label>"
+        "<label><span data-i18n='ssid'>SSID</span><input id='ssid' name='ssid' value='");
     page += html_escape(g_cfg.wifi_ssid);
     page += F("'></label>"
-        "<label>Heslo Wi-Fi <input type='password' name='pass' value='");
+        "<label><span data-i18n='wifiPassword'>Wi-Fi password</span><input type='password' name='pass' value='");
     page += html_escape(g_cfg.wifi_pass);
     page += F("'></label>"
-        "<label>Hostname <input name='host' value='");
+        "<label><span data-i18n='hostname'>Hostname</span><input name='host' value='");
     page += html_escape(g_cfg.hostname);
     page += F("'></label>"
-        "<label>OTA heslo <input name='ota' value='");
+        "<label><span data-i18n='otaPassword'>OTA password</span><input name='ota' value='");
     page += html_escape(g_cfg.ota_pass);
     page += F("'></label>"
-        "<label>MQTT broker (prázdné = vypnuto) <input name='mq_host' value='");
+        "<label><span data-i18n='mqttBroker'>MQTT broker (blank = disabled)</span><input name='mq_host' value='");
     page += html_escape(g_cfg.mqtt_host);
     page += F("'></label>"
-        "<label>MQTT port <input type='number' name='mq_port' value='");
+        "<label><span data-i18n='mqttPort'>MQTT port</span><input type='number' name='mq_port' value='");
     page += String(g_cfg.mqtt_port);
     page += F("'></label>"
-        "<label>MQTT uživatel <input name='mq_user' value='");
+        "<label><span data-i18n='mqttUser'>MQTT user</span><input name='mq_user' value='");
     page += html_escape(g_cfg.mqtt_user);
     page += F("'></label>"
-        "<label>MQTT heslo <input type='password' name='mq_pass' value='");
+        "<label><span data-i18n='mqttPassword'>MQTT password</span><input type='password' name='mq_pass' value='");
     page += html_escape(g_cfg.mqtt_pass);
     page += F("'></label>"
-        "<label>MQTT base topic <input name='mq_base' value='");
+        "<label><span data-i18n='mqttBase'>MQTT base topic</span><input name='mq_base' value='");
     page += html_escape(g_cfg.mqtt_base);
     page += F("'></label>"
         "<label style='color:#f85149;margin-top:12px'>"
         "<input type='checkbox' name='hi_temp' value='1' style='width:auto' ");
     if (g_cfg.hi_temp) page += F("checked");
-    page += F("> High-Temp Override (až 90 °C, havarijní strop 105 °C – na vlastní riziko!)</label>"
-        "<button type='submit'>Uložit a připojit</button></form>"
-        "<button class='sec' onclick='scan()'>Skenovat Wi-Fi</button></div>"
-        "<script>async function scan(){const r=await(await fetch('/api/scan')).json();"
+    page += F("><span data-i18n='highTempWarning'>High temperature override</span></label>"
+        "<button type='submit' data-i18n='saveConnect'>Save and connect</button></form>"
+        "<button class='sec' onclick='scan()' data-i18n='scanWifi'>Scan Wi-Fi</button></div>"
+        "<script src='/lang.js'></script><script>async function scan(){const r=await(await fetch('/api/scan')).json();"
         "if(r.scanning){setTimeout(scan,1200);return;}"
-        "const s=document.getElementById('netSel');s.innerHTML='<option value=\"\">-- vyber --</option>';"
+        "const s=document.getElementById('netSel');s.innerHTML='<option value=\"\">'+tr('chooseNetwork')+'</option>';"
         "r.networks.forEach(n=>{const o=document.createElement('option');o.value=n.ssid;o.textContent=`${n.ssid} (${n.rssi} dBm)`;s.appendChild(o);});}"
-        "scan();</script></body></html>");
+        "initLanguage();scan();</script></body></html>");
     server.send(200, "text/html", page);
 }
 
@@ -1519,8 +1626,14 @@ static void handle_setup_post() {
     begin_sta_connect(millis());
 
     server.send(200, "text/html",
-                "<!doctype html><meta charset='utf-8'><body>Uloženo, připojuji k Wi-Fi... "
-                "<a href='/'>Dashboard</a></body>");
+                "<!doctype html><html lang='cs'><meta charset='utf-8'><body>"
+                "<p data-i18n='savedConnecting'>Saved; connecting to Wi-Fi…</p>"
+                "<a href='/' data-i18n='dashboard'>Dashboard</a>"
+                "<select data-lang-select><option value='cs'>Čeština</option><option value='en'>English</option>"
+                "<option value='de'>Deutsch</option><option value='pl'>Polski</option>"
+                "<option value='sk'>Slovenčina</option><option value='ru'>Русский</option>"
+                "<option value='fr'>Français</option><option value='es'>Español</option></select>"
+                "<script src='/lang.js'></script><script>initLanguage();</script></body></html>");
 }
 
 static const char INDEX_HTML[] PROGMEM = R"HTML(
@@ -1540,56 +1653,70 @@ button.sec{background:#30363d}button.stop{background:#da3633;width:100%;margin-t
 input{background:#0d1117;color:#fff;border:1px solid #30363d;border-radius:6px;padding:6px;width:68px}
 a{color:#58a6ff;text-decoration:none}
 </style></head><body>
-<div class="row"><strong>Filament Dryer<span id="hiBadge" class="badge">90°C</span></strong><span id="lnk" class="mut">...</span><span class="mut">Wi-Fi: <b id="rssi">--</b> dBm | <a href="/setup">Setup</a></span></div>
+<div class="row"><strong data-i18n="appTitle">Filament Dryer</strong><span id="hiBadge" class="badge" data-i18n="highTemp">HIGH TEMP</span><span id="lnk" class="mut">...</span><span class="mut"><span data-i18n="wifi">Wi-Fi</span>: <b id="rssi">--</b> dBm | <a href="/setup" data-i18n="setup">Settings</a> | <select data-lang-select aria-label="Language"><option value="cs">Čeština</option><option value="en">English</option><option value="de">Deutsch</option><option value="pl">Polski</option><option value="sk">Slovenčina</option><option value="ru">Русский</option><option value="fr">Français</option><option value="es">Español</option></select> <label><span data-i18n="temperatureUnit">Temperature unit</span> <select data-unit-select><option value="C">°C</option><option value="F">°F</option></select></label></span></div>
 <div class="grid" id="zones"></div>
 <div class="card" style="margin-top:12px">
-  <div class="row"><strong>Programovatelné profily</strong>
-    <label class="mut">Počet <select id="presetCount">
+  <div class="row"><strong data-i18n="profiles">Programmable profiles</strong>
+    <label class="mut"><span data-i18n="count">Count</span> <select id="presetCount">
       <option>1</option><option>2</option><option>3</option><option selected>4</option>
       <option>5</option><option>6</option><option>7</option><option>8</option>
       <option>9</option><option>10</option><option>11</option><option>12</option>
     </select></label>
-    <button class="sec" onclick="savePresetCount()">Uložit počet</button>
+    <button class="sec" onclick="savePresetCount()" data-i18n="saveCount">Save count</button>
   </div>
   <div id="presetSettings"></div>
 </div>
-<button class="stop" onclick="fetch('/api/stop',{method:'POST'}).then(upd)">STOP VŠE</button>
+<button class="stop" onclick="fetch('/api/stop',{method:'POST'}).then(upd)" data-i18n="stopAll">STOP ALL</button>
+<script src="/lang.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 let presetData=[], presetCount=4;
 $('zones').innerHTML=[0,1].map(i=>`
 <div class="card">
-  <div class="row"><strong>${i?'Pravá komora (R)':'Levá komora (L)'}</strong><span id="flt${i}" class="mut">NONE</span></div>
-  <div class="row"><div class="big"><span id="t${i}">--</span> °C</div><div class="big"><span id="rh${i}">--</span> %</div></div>
-  <div class="row mut"><span>Cíl: <b id="tgt${i}">0</b> °C</span><span>Zbývá: <b id="rem${i}">0:00</b></span></div>
-  <div class="row mut"><span>Fáze: <b id="phase${i}">PŘIPRAVENO</b></span><span id="rhProgress${i}"></span></div>
-  <div class="row mut"><span>NTC: <b id="ntc${i}">--</b> °C</span><span>PTC: <b id="ptc${i}">0</b> | FAN: <b id="fan${i}">0</b></span></div>
+  <div class="row"><strong data-i18n="${i?'right':'left'}">${i?'Right chamber (R)':'Left chamber (L)'}</strong><span id="flt${i}" class="mut">NO FAULT</span></div>
+  <div class="row"><div class="big"><span id="t${i}">--</span> <span data-temperature-unit>°C</span></div><div class="big"><span id="rh${i}">--</span> %</div></div>
+  <div class="row mut"><span><span data-i18n="target">Target</span>: <b id="tgt${i}">0</b> <span data-temperature-unit>°C</span></span><span><span data-i18n="remaining">Remaining</span>: <b id="rem${i}">0:00</b></span></div>
+  <div class="row mut"><span><span data-i18n="phase">Phase</span>: <b id="phase${i}">READY</b></span><span id="rhProgress${i}"></span></div>
+  <div class="row mut"><span>NTC: <b id="ntc${i}">--</b> <span data-temperature-unit>°C</span></span><span>PTC: <b id="ptc${i}">0</b> | <span data-i18n="fan">FAN</span>: <b id="fan${i}">0</b></span></div>
   <div class="row" id="presetButtons${i}"></div>
   <div class="row">
-    <label class="mut">°C <input id="inT${i}" type="number" min="30" max="70" value="60"></label>
-    <label class="mut">min <input id="inM${i}" type="number" min="10" max="1440" value="240"></label>
-    <button onclick="go(${i},$('inT${i}').value,$('inM${i}').value)">Start</button>
+    <label class="mut"><span data-temperature-unit>°C</span> <input data-temperature-input id="inT${i}" type="number" min="30" max="70" value="60"></label>
+    <label class="mut"><span data-i18n="minutes">min</span> <input id="inM${i}" type="number" min="10" max="1440" value="240"></label>
+    <button onclick="go(${i},$('inT${i}').value,$('inM${i}').value)" data-i18n="start">Start</button>
   </div>
   <div class="row mut">
-    <label><input id="rhFinish${i}" type="checkbox" style="width:auto"> Dodušovat do RH ≤</label>
+    <label><input id="rhFinish${i}" type="checkbox" style="width:auto"> <span data-i18n="rhFinishCheck">Finish at RH ≤</span></label>
     <input id="rhTarget${i}" type="number" min="5" max="60" value="20" style="width:50px"> %
   </div>
   <div class="row mut">
-    <label>Kalibrace T <input id="tCal${i}" type="number" min="-5" max="5" step="0.1" value="0" style="width:54px"> °C</label>
+    <label><span data-i18n="calibrationT">Temperature calibration</span> <input data-temperature-input data-temperature-delta="true" id="tCal${i}" type="number" min="-5" max="5" step="0.1" value="0" style="width:54px"> <span data-temperature-unit>°C</span></label>
     <label>RH <input id="rhCal${i}" type="number" min="-15" max="15" step="0.1" value="0" style="width:54px"> %</label>
-    <button class="sec" onclick="saveCal(${i})">Kalibrovat</button>
+    <button class="sec" onclick="saveCal(${i})" data-i18n="calibrate">Calibrate</button>
   </div>
   <div class="row mut">
-    <label><input id="auEn${i}" type="checkbox" style="width:auto"> Auto ≥</label>
+    <label><input id="auEn${i}" type="checkbox" style="width:auto"> <span data-i18n="auto">Auto ≥</span></label>
     <input id="auRh${i}" type="number" min="15" max="60" value="25" style="width:50px"> %
-    <input id="auT${i}" type="number" min="35" max="70" value="60" style="width:50px"> °C
-    <button class="sec" onclick="setAuto(${i})">Uložit</button>
+    <input data-temperature-input id="auT${i}" type="number" min="35" max="70" value="60" style="width:50px"> <span data-temperature-unit>°C</span>
+    <button class="sec" onclick="setAuto(${i})" data-i18n="save">Save</button>
   </div>
-  <button class="stop" onclick="fetch('/api/stop?zone=${i}',{method:'POST'}).then(upd)">STOP ${i?'R':'L'}</button>
+  <button class="stop" onclick="fetch('/api/stop?zone=${i}',{method:'POST'}).then(upd)"><span data-i18n="stop">STOP</span> ${i?'R':'L'}</button>
 </div>`).join('');
+initLanguage();
+window.onLanguageChanged=()=>upd();
+window.onTemperatureUnitChanged=(previous,next)=>{
+  document.querySelectorAll('[data-temperature-input]').forEach(input=>{
+    if(input.value==='') return;
+    const value=Number(input.value);
+    if(!Number.isFinite(value)) return;
+    const isDelta=input.dataset.temperatureDelta==='true';
+    const celsius=isDelta?(previous==='F'?value/1.8:value):(previous==='F'?(value-32)/1.8:value);
+    input.value=isDelta?(next==='F'?celsius*1.8:celsius):(next==='F'?celsius*1.8+32:celsius);
+  });
+  upd();
+};
 function go(z,t,m){
   const rhOn=$('rhFinish'+z).checked?1:0, rh=$('rhTarget'+z).value;
-  fetch(`/api/set?zone=${z}&target=${t}&minutes=${m}&fan=1&rh_finish=${rhOn}&rh_target=${rh}`,{method:'POST'}).then(upd);
+  fetch(`/api/set?zone=${z}&target=${temperatureToC(Number(t))}&minutes=${m}&fan=1&rh_finish=${rhOn}&rh_target=${rh}`,{method:'POST'}).then(upd);
 }
 function goPreset(z,index){
   const p=presetData[index];
@@ -1597,17 +1724,17 @@ function goPreset(z,index){
   fetch(`/api/set?zone=${z}&target=${p.target_c}&seconds=${p.minutes*60}&fan=1&rh_finish=${p.rh_finish?1:0}&rh_target=${p.rh_target}`,{method:'POST'}).then(upd);
 }
 function savePreset(index){
-  const label=$('pLabel'+index).value, target=$('pTarget'+index).value;
+  const label=$('pLabel'+index).value, target=temperatureToC(Number($('pTarget'+index).value));
   const minutes=$('pMinutes'+index).value, rhOn=$('pRhOn'+index).checked?1:0;
   const rh=$('pRhTarget'+index).value;
   fetch(`/api/preset?slot=${index}&label=${encodeURIComponent(label)}&target=${target}&minutes=${minutes}&rh_finish=${rhOn}&rh_target=${rh}`,{method:'POST'}).then(async r=>{
-    if(!r.ok){const e=await r.json();alert(e.error||'Profil se nepodařilo uložit');return;}
+    if(!r.ok){alert(tr('presetSaveFailed'));return;}
     upd();
   });
 }
 function savePresetCount(){
   fetch(`/api/preset_count?count=${$('presetCount').value}`,{method:'POST'}).then(async r=>{
-    if(!r.ok){const e=await r.json();alert(e.error||'Počet profilů se nepodařilo uložit');return;}
+    if(!r.ok){alert(tr('countSaveFailed'));return;}
     upd();
   });
 }
@@ -1616,7 +1743,7 @@ function renderPresets(p,maxT){
   if(document.activeElement!==$('presetCount')) $('presetCount').value=p.count;
   [0,1].forEach(z=>{
     $('presetButtons'+z).innerHTML=presetData.map((item,index)=>
-      `<button class="sec" onclick="goPreset(${z},${index})">${item.label} ${item.target_c.toFixed(0)}°</button>`
+      `<button class="sec" onclick="goPreset(${z},${index})">${item.label} ${temperatureFromC(item.target_c).toFixed(0)}${temperatureUnitSymbol()}</button>`
     ).join('');
   });
   const panel=$('presetSettings');
@@ -1625,65 +1752,74 @@ function renderPresets(p,maxT){
     panel.innerHTML=presetData.map((item,index)=>`
       <div class="row mut">
         <b>${index+1}.</b>
-        <label>Název <input id="pLabel${index}" maxlength="6" style="width:58px"></label>
-        <label>°C <input id="pTarget${index}" type="number" min="35" max="${$('inT0').max}" step="0.1" style="width:58px"></label>
-        <label>min <input id="pMinutes${index}" type="number" min="30" max="1440" style="width:66px"></label>
+        <label><span data-i18n="presetName">Name</span> <input id="pLabel${index}" maxlength="6" style="width:58px"></label>
+        <label><span data-temperature-unit>°C</span> <input data-temperature-input id="pTarget${index}" type="number" min="35" max="${$('inT0').max}" step="0.1" style="width:58px"></label>
+        <label><span data-i18n="minutes">min</span> <input id="pMinutes${index}" type="number" min="30" max="1440" style="width:66px"></label>
         <label><input id="pRhOn${index}" type="checkbox" style="width:auto"> RH</label>
         <input id="pRhTarget${index}" type="number" min="5" max="60" style="width:54px"> %
-        <button class="sec" onclick="savePreset(${index})">Uložit</button>
+        <button class="sec" onclick="savePreset(${index})" data-i18n="save">Save</button>
       </div>`).join('');
+    translateElements();
   }
   presetData.forEach((item,index)=>{
-    $('pTarget'+index).max=maxT;
+    $('pTarget'+index).min=temperatureFromC(35);
+    $('pTarget'+index).max=temperatureFromC(maxT);
+    $('pTarget'+index).step=0.1;
     if(document.activeElement!==$('pLabel'+index)) $('pLabel'+index).value=item.label;
-    if(document.activeElement!==$('pTarget'+index)) $('pTarget'+index).value=item.target_c.toFixed(1);
+    if(document.activeElement!==$('pTarget'+index)) $('pTarget'+index).value=temperatureFromC(item.target_c).toFixed(1);
     if(document.activeElement!==$('pMinutes'+index)) $('pMinutes'+index).value=item.minutes;
     if(document.activeElement!==$('pRhOn'+index)) $('pRhOn'+index).checked=item.rh_finish;
     if(document.activeElement!==$('pRhTarget'+index)) $('pRhTarget'+index).value=item.rh_target.toFixed(1);
   });
 }
 function saveCal(z){
-  const t=$('tCal'+z).value, rh=$('rhCal'+z).value;
+  const t=temperatureDeltaToC(Number($('tCal'+z).value)), rh=$('rhCal'+z).value;
   fetch(`/api/cal?zone=${z}&temp_offset=${t}&rh_offset=${rh}`,{method:'POST'}).then(async r=>{
-    if(!r.ok){const e=await r.json();alert(e.error||'Kalibraci se nepodařilo uložit');return;}
+    if(!r.ok){alert(tr('calibrationFailed'));return;}
     upd();
   });
 }
 function setAuto(z){
-  const en=$('auEn'+z).checked?1:0, rh=$('auRh'+z).value, t=$('auT'+z).value;
+  const en=$('auEn'+z).checked?1:0, rh=$('auRh'+z).value, t=temperatureToC(Number($('auT'+z).value));
   fetch(`/api/auto?zone=${z}&enable=${en}&rh=${rh}&target=${t}`,{method:'POST'}).then(upd);
 }
 function fmt(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sc=s%60;return h?`${h}h ${String(m).padStart(2,'0')}m`:`${m}:${String(sc).padStart(2,'0')}`;}
 async function upd(){
   try{
     const d=await(await fetch('/api/status')).json();
+    setLocaleFromDevice(d.language);
+    setTemperatureUnitFromDevice(d.unit);
     const p=await(await fetch('/api/presets')).json();
     const maxT=d.max_t||70;
     renderPresets(p,maxT);
-    $('lnk').textContent=d.online?'GD32 ONLINE':'GD32 OFFLINE';
+    $('lnk').textContent=d.online?tr('gd32Online'):tr('gd32Offline');
     $('lnk').className=d.online?'ok':'err';
     $('rssi').textContent=d.ap_mode?'AP':d.wifi_rssi;
     $('hiBadge').style.display=d.hi_temp?'inline-block':'none';
     d.zones.forEach((z,i)=>{
-      $('inT'+i).max=maxT;$('auT'+i).max=maxT;
-      $('t'+i).textContent=z.temp_c.toFixed(1);$('rh'+i).textContent=z.rh_pct.toFixed(0);
-      $('tgt'+i).textContent=z.target_c.toFixed(0);$('rem'+i).textContent=fmt(z.remaining_s);
-      $('phase'+i).textContent=({PREHEAT:'PŘEDEHŘEV',DRYING:'SUŠENÍ',RH_FINISH:'DOUŠUŠOVÁNÍ',IDLE:'PŘIPRAVENO'})[z.phase]||z.phase;
-      $('rhProgress'+i).textContent=z.rh_finish?(z.rh_valid?`${z.rh_pct.toFixed(0)} / ${z.rh_target.toFixed(0)} %`:'RH ČIDLO NEDOSTUPNÉ'):'';
-      $('ntc'+i).textContent=z.ntc_c??'--';$('ptc'+i).textContent=z.ptc?'ON':'OFF';
-      $('fan'+i).textContent=z.fan?'ON':'OFF';
-      $('flt'+i).textContent=z.fault_str;$('flt'+i).className=z.fault?'err':'mut';
+      $('inT'+i).min=temperatureFromC(30);$('inT'+i).max=temperatureFromC(maxT);
+      $('auT'+i).min=temperatureFromC(35);$('auT'+i).max=temperatureFromC(maxT);
+      $('tCal'+i).min=temperatureUnitSymbol()==='°F'?-9:-5;
+      $('tCal'+i).max=temperatureUnitSymbol()==='°F'?9:5;
+      $('tCal'+i).step=temperatureUnitSymbol()==='°F'?0.2:0.1;
+      $('t'+i).textContent=temperatureFromC(z.temp_c).toFixed(1);$('rh'+i).textContent=z.rh_pct.toFixed(0);
+      $('tgt'+i).textContent=temperatureFromC(z.target_c).toFixed(0);$('rem'+i).textContent=fmt(z.remaining_s);
+      $('phase'+i).textContent=tr(({PREHEAT:'preheat',DRYING:'drying',RH_FINISH:'rhFinish',IDLE:'ready'})[z.phase]||'ready');
+      $('rhProgress'+i).textContent=z.rh_finish?(z.rh_valid?`${z.rh_pct.toFixed(0)} / ${z.rh_target.toFixed(0)} %`:tr('sensorUnavailable')):'';
+      $('ntc'+i).textContent=typeof z.ntc_c==='number'?temperatureFromC(z.ntc_c).toFixed(1):'--';$('ptc'+i).textContent=z.ptc?tr('on'):tr('off');
+      $('fan'+i).textContent=z.fan?tr('on'):tr('off');
+      $('flt'+i).textContent=z.fault<=8?tr(`fault${z.fault}`):tr('faultUnknown');$('flt'+i).className=z.fault?'err':'mut';
       if(document.activeElement!==$('auEn'+i)) $('auEn'+i).checked=!!z.auto;
       if(document.activeElement!==$('auRh'+i)) $('auRh'+i).value=z.auto_rh;
-      if(document.activeElement!==$('auT'+i))  $('auT'+i).value=z.auto_t;
+      if(document.activeElement!==$('auT'+i))  $('auT'+i).value=temperatureFromC(z.auto_t).toFixed(1);
       if(document.activeElement!==$('rhFinish'+i)) $('rhFinish'+i).checked=!!z.rh_finish;
       if(document.activeElement!==$('rhTarget'+i)) $('rhTarget'+i).value=z.rh_target;
-      if(document.activeElement!==$('tCal'+i)) $('tCal'+i).value=z.temp_cal_offset_c.toFixed(1);
+      if(document.activeElement!==$('tCal'+i)) $('tCal'+i).value=temperatureDeltaFromC(z.temp_cal_offset_c).toFixed(1);
       if(document.activeElement!==$('rhCal'+i)) $('rhCal'+i).value=z.rh_cal_offset_pct.toFixed(1);
     });
-  }catch(e){$('lnk').textContent='HTTP ERR';$('lnk').className='err';}
+  }catch(e){$('lnk').textContent=tr('httpError');$('lnk').className='err';}
 }
-upd();setInterval(upd,2000);
+setInterval(upd,2000);
 </script></body></html>
 )HTML";
 
@@ -1702,17 +1838,27 @@ void setup() {
 
     server.on("/update", HTTP_GET, []() {
         server.send(200, "text/html",
-            "<!doctype html><meta charset='utf-8'><body style='background:#121417;color:#fff;font-family:sans-serif'>"
-            "<h3>Firmware Update (ESP32 + GD32)</h3>"
+            "<!doctype html><html lang='cs'><meta charset='utf-8'><body style='background:#121417;color:#fff;font-family:sans-serif'>"
+            "<h3 data-i18n='firmwareUpdate'>Firmware update</h3>"
+            "<select data-lang-select><option value='cs'>Čeština</option><option value='en'>English</option>"
+            "<option value='de'>Deutsch</option><option value='pl'>Polski</option>"
+            "<option value='sk'>Slovenčina</option><option value='ru'>Русский</option>"
+            "<option value='fr'>Français</option><option value='es'>Español</option></select>"
+            "<label data-i18n='temperatureUnit'>Temperature unit</label>"
+            "<select data-unit-select><option value='C'>°C</option><option value='F'>°F</option></select>"
             "<form method='POST' action='/update' enctype='multipart/form-data'>"
-            "<input type='file' name='fw' accept='.bin'><button type='submit'>Nahrát</button></form></body>");
+            "<input type='file' name='fw' accept='.bin'><button type='submit' data-i18n='upload'>Upload</button></form>"
+            "<script src='/lang.js'></script><script>initLanguage();</script></body></html>");
     });
 
     server.on("/update", HTTP_POST,
         []() {
             bool ok = !Update.hasError();
-            server.send(200, "text/plain", ok ? "OK, restartuji..." : "CHYBA UPDATE");
-            delay(500);
+            server.send(200, "text/html",
+                String("<!doctype html><html lang='cs'><meta charset='utf-8'><body><p data-i18n='") +
+                (ok ? "updateRestarting" : "updateFailed") +
+                "'>Update status</p><script src='/lang.js'></script><script>initLanguage();</script></body></html>");
+            delay(1000);
             if (ok) ESP.restart();
         },
         []() {
@@ -1733,7 +1879,12 @@ void setup() {
     });
     server.on("/setup", HTTP_GET, handle_setup_get);
     server.on("/setup", HTTP_POST, handle_setup_post);
+    server.on("/lang.js", HTTP_GET, []() {
+        server.send_P(200, "application/javascript", LANGUAGE_SCRIPT);
+    });
     server.on("/api/scan", HTTP_GET, handle_api_scan);
+    server.on("/api/language", HTTP_ANY, handle_api_language);
+    server.on("/api/unit", HTTP_ANY, handle_api_temperature_unit);
     server.on("/api/status", HTTP_GET, send_status_json);
     server.on("/api/presets", HTTP_GET, send_presets_json);
     server.on("/api/set", HTTP_ANY, handle_api_set);
@@ -1746,11 +1897,10 @@ void setup() {
         if (g_ap_active && WiFi.status() != WL_CONNECTED) handle_setup_get();
         else server.send(404, "text/plain", "Not found");
     });
-    server.begin();
-
     uint32_t now = millis();
     g_last_ping_ms = g_last_stat_ms = g_last_1s_ms = g_last_ver_ms = now;
     begin_sta_connect(now);
+    server.begin();
 }
 
 void loop() {
@@ -1763,11 +1913,19 @@ void loop() {
         if (!gd32_is_online(now)) {
             g_sensor_cal_synced = false;
             g_preset_synced = false;
+            g_lcd_language_synced = false;
+            g_lcd_unit_synced = false;
         } else if (!g_sensor_cal_synced) {
             sync_sensor_calibration();
         }
         if (gd32_is_online(now) && !g_preset_synced) {
             sync_presets_to_gd32();
+        }
+        if (gd32_is_online(now) && !g_lcd_language_synced) {
+            sync_lcd_language();
+        }
+        if (gd32_is_online(now) && !g_lcd_unit_synced) {
+            sync_lcd_temperature_unit();
         }
 
         if ((now - g_last_ping_ms) >= PING_INTERVAL_MS) {

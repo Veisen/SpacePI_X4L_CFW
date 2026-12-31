@@ -75,6 +75,10 @@ static void hw_init_gpio(void) {
     rcu_periph_clock_enable(RCU_GPIOB);
     rcu_periph_clock_enable(RCU_AF);
 
+    /* PA6 enables the display supply/backlight on the original board. */
+    gpio_bit_set(GPIOA, GPIO_PIN_6);
+    gpio_init(GPIOA, GPIO_MODE_OUT_PP, GPIO_OSPEED_50MHZ, GPIO_PIN_6);
+
     /* Bezpečný výchozí stav před přepnutím na výstup: PTC i FAN striktně LOW */
     gpio_bit_reset(GPIOA, GPIO_PIN_9 | GPIO_PIN_10);
     gpio_init(GPIOA, GPIO_MODE_OUT_PP, GPIO_OSPEED_50MHZ, GPIO_PIN_9 | GPIO_PIN_10);
@@ -94,8 +98,9 @@ static void hw_init_gpio(void) {
     /* NTC1/NTC2 analogové vstupy: PA0, PA1 */
     gpio_init(GPIOA, GPIO_MODE_AIN, GPIO_OSPEED_50MHZ, GPIO_PIN_0 | GPIO_PIN_1);
 
-    /* Dotyková tlačítka: PA2 (L/R + Start/Stop), PA3 (-), PA4 (+), PA5 (SET), aktivní HIGH */
-    gpio_init(GPIOA, GPIO_MODE_IN_FLOATING, GPIO_OSPEED_50MHZ,
+    /* Active-high keys need pull-downs so released inputs cannot float. */
+    gpio_bit_reset(GPIOA, GPIO_PIN_2 | GPIO_PIN_3 | GPIO_PIN_4 | GPIO_PIN_5);
+    gpio_init(GPIOA, GPIO_MODE_IPD, GPIO_OSPEED_50MHZ,
               GPIO_PIN_2 | GPIO_PIN_3 | GPIO_PIN_4 | GPIO_PIN_5);
 }
 
@@ -373,14 +378,14 @@ bool hw_aht20_get_ch(uint8_t ch, float *temp_c, float *rh_pct) {
 #define BTN_PLUS        2u   /* PA4 */
 #define BTN_MINUS       4u   /* PA3 */
 #define BTN_SET         8u   /* PA5 */
-#define BTN_START_LONG  16u  /* PA2 dlouhý stisk >= 800 ms */
+#define BTN_START_LONG  16u  /* PA5 dlouhý stisk >= 1500 ms */
 
 uint8_t hw_buttons_poll(uint32_t now_ms) {
     static const uint32_t masks[4] = { GPIO_PIN_2, GPIO_PIN_4, GPIO_PIN_3, GPIO_PIN_5 };
     static const uint8_t  codes[4] = { BTN_LR_SHORT, BTN_PLUS, BTN_MINUS, BTN_SET };
     static bool     down[4]       = { false, false, false, false };
     static uint32_t press_ms[4]   = { 0, 0, 0, 0 };
-    static bool     pa2_long_sent = false;
+    static bool     pa5_long_sent = false;
 
     uint8_t ev = BTN_NONE;
     uint32_t istat = GPIO_ISTAT(GPIOA);
@@ -391,19 +396,20 @@ uint8_t hw_buttons_poll(uint32_t now_ms) {
         if (pressed && !down[i]) {
             down[i] = true;
             press_ms[i] = now_ms;
-            if (i == 0u) pa2_long_sent = false;
+            if (i == 3u) pa5_long_sent = false;
         } else if (pressed && down[i]) {
-            /* Dlouhý stisk PA2 (Start/Stop) při 800 ms, pokud není současně stisknuto PA5 */
-            if (i == 0u && !pa2_long_sent && (istat & GPIO_PIN_5) == 0u &&
-                (now_ms - press_ms[0]) >= 800u) {
-                pa2_long_sent = true;
+            if (i == 3u && !pa5_long_sent &&
+                (now_ms - press_ms[3]) >= 1500u) {
+                pa5_long_sent = true;
                 ev |= BTN_START_LONG;
             }
         } else if (!pressed && down[i]) {
             down[i] = false;
             if ((now_ms - press_ms[i]) >= 25u) {
                 if (i == 0u) {
-                    if (!pa2_long_sent) ev |= BTN_LR_SHORT;
+                    ev |= BTN_LR_SHORT;
+                } else if (i == 3u) {
+                    if (!pa5_long_sent) ev |= BTN_SET;
                 } else {
                     ev |= codes[i];
                 }
@@ -413,13 +419,14 @@ uint8_t hw_buttons_poll(uint32_t now_ms) {
     return ev;
 }
 
-void hw_watchdog_init(void) {
+bool hw_watchdog_init(void) {
     rcu_osci_on(RCU_IRC40K);
-    while (SUCCESS != rcu_osci_stab_wait(RCU_IRC40K)) {
-        /* čekání na stabilizaci 40 kHz oscilátoru */
+    if (SUCCESS != rcu_osci_stab_wait(RCU_IRC40K)) {
+        return false;
     }
     fwdgt_config(1875u, FWDGT_PSC_DIV64); /* 1875 / (40000 / 64) = 3.0 s */
     fwdgt_enable();
+    return true;
 }
 
 void hw_watchdog_feed(void) {

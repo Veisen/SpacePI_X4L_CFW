@@ -5,7 +5,7 @@
 #define LCD_FRAME_LEN     20u
 #define LCD_INIT_COUNT    16u
 #define LCD_SYNC_BYTE     0x7Eu
-#define LCD_ZONE_SWAP_MS  3000u
+#define LCD_DRIVER_INIT_DELAY_MS 5u
 
 /* 7segmentová tabulka číslic 0..9 z 0x080069C4..0x080069CD */
 static const uint8_t LCD_DIGITS[10] = {
@@ -34,19 +34,12 @@ static const uint8_t LCD_FILAMENTS[9][6] = {
     { 0x04, 0x04, 0x04, 0x8A, 0xCE, 0x7A }  /* 8: ---TPU */
 };
 
-static const uint8_t LCD_PREHEAT_LABEL[6] = {
-    0xCEu, 0x6Eu, 0x9Eu, 0x04u, 0x04u, 0x04u
-};
 static const uint8_t LCD_RH_OFF_LABEL[6] = {
     0x6Eu, 0x6Cu, 0x04u, 0xFAu, 0x8Eu, 0x8Eu
 };
 static const uint8_t LCD_RH_ON_LABEL[6] = {
     0x6Eu, 0x6Cu, 0x04u, 0xFAu, 0x6Au, 0x04u
 };
-static const uint8_t LCD_RH_SET_LABEL[6] = {
-    0x6Eu, 0x6Cu, 0x04u, 0xBCu, 0x9Eu, 0x8Au
-};
-
 static uint8_t lcd_pick_filament(float target_c) {
     if (target_c <= 52.0f) return 0u; /* PLA  (50 °C) */
     if (target_c <= 60.0f) return 8u; /* TPU  (60 °C) */
@@ -155,6 +148,16 @@ static void lcd_hw_send_frame(const uint8_t *frame, uint8_t len) {
     lcd_bus_close();
 }
 
+static void lcd_hw_send_command(uint8_t command) {
+    lcd_bus_open();
+    lcd_tx_byte(LCD_SYNC_BYTE);
+    if (lcd_wait_ack() == 0u) {
+        lcd_tx_byte(command);
+        (void)lcd_wait_ack();
+    }
+    lcd_bus_close();
+}
+
 static uint32_t clamp_u32(float v, uint32_t lo, uint32_t hi) {
     if (v <= (float)lo) return lo;
     if (v >= (float)hi) return hi;
@@ -186,11 +189,12 @@ static void lcd_encode_time(uint8_t *buf, uint32_t total_s) {
 
 static uint8_t  s_boot_idx    = 0;
 static bool     s_boot_done   = false;
+static bool     s_driver_ready = false;
 static uint32_t s_last_ms     = 0;
-static uint32_t s_last_swap   = 0;
 static uint8_t  s_disp_zone   = 0;
 static uint8_t  s_frame_buf[LCD_FRAME_LEN];
 static bool     s_unit_f      = false;
+static lcd_language_t s_language = LCD_LANG_CS;
 
 void lcd_panel_set_fahrenheit(bool en) {
     s_unit_f  = en;
@@ -201,18 +205,23 @@ bool lcd_panel_is_fahrenheit(void) {
     return s_unit_f;
 }
 
+void lcd_panel_set_language(lcd_language_t language) {
+    if (language > LCD_LANG_ES) return;
+    s_language = language;
+    s_last_ms = 0;
+}
+
 void lcd_panel_init_start(uint32_t now_ms) {
     s_boot_idx  = 0;
     s_boot_done = false;
+    s_driver_ready = false;
     s_last_ms   = now_ms;
-    s_last_swap = now_ms;
     s_disp_zone = 0;
     memset(s_frame_buf, 0, sizeof(s_frame_buf));
 }
 
 void lcd_panel_select_zone(uint8_t zone, uint32_t now_ms) {
     s_disp_zone = (zone & 1u);
-    s_last_swap = now_ms;
     s_last_ms   = now_ms - LCD_REFRESH_MS; /* vynutí okamžité překreslení */
 }
 
@@ -271,7 +280,62 @@ static uint8_t lcd_encode_label_char(char c) {
     }
 }
 
+static void lcd_encode_text(uint8_t *frame, const char *text) {
+    uint8_t i = 0u;
+    for (; i < PRESET_LABEL_MAX && text[i] != '\0'; i++) {
+        frame[14u + i] = text[i] == ' ' ? 0u : lcd_encode_label_char(text[i]);
+    }
+    for (; i < PRESET_LABEL_MAX; i++) frame[14u + i] = 0u;
+}
+
+static const char *lcd_sensor_label(void) {
+    switch (s_language) {
+        case LCD_LANG_CS: return "CIDLO";
+        case LCD_LANG_RU: return "DATCHI";
+        case LCD_LANG_FR: return "CAPTEU";
+        default:          return "SENSOR";
+    }
+}
+
+static const char *lcd_preheat_label(void) {
+    switch (s_language) {
+        case LCD_LANG_CS: return "PRED";
+        case LCD_LANG_DE: return "PREH";
+        case LCD_LANG_PL: return "PODGR";
+        case LCD_LANG_SK: return "PREDH";
+        case LCD_LANG_RU: return "NAGRE";
+        case LCD_LANG_FR: return "CHAUF";
+        case LCD_LANG_ES: return "CALOR";
+        default:          return "PREHE";
+    }
+}
+
+static const char *lcd_rh_set_label(void) {
+    switch (s_language) {
+        case LCD_LANG_CS:
+        case LCD_LANG_SK: return "RH CIL";
+        case LCD_LANG_DE: return "RH SOLL";
+        case LCD_LANG_PL:
+        case LCD_LANG_RU: return "RH CEL";
+        case LCD_LANG_FR: return "RH BUT";
+        case LCD_LANG_ES: return "RH FIN";
+        default:          return "RH SET";
+    }
+}
+
 void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
+    if (!s_driver_ready) {
+        if ((now_ms - s_last_ms) < LCD_DRIVER_INIT_DELAY_MS) {
+            return;
+        }
+        lcd_hw_send_command(0x9Cu);
+        lcd_hw_send_command(0xC0u);
+        lcd_hw_send_command(0x72u);
+        s_driver_ready = true;
+        s_last_ms = now_ms;
+        return;
+    }
+
     if (!s_boot_done) {
         if (s_boot_idx == 0 || (now_ms - s_last_ms) >= LCD_BOOT_DELAY_MS) {
             lcd_hw_send_frame(LCD_BOOT_FRAMES[s_boot_idx], LCD_FRAME_LEN);
@@ -282,14 +346,6 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
             }
         }
         return;
-    }
-
-    /* Automatické přepínání L/R jen když zrovna needituješ */
-    if (s_edit_mode[s_disp_zone] != LCD_EDIT_NONE) {
-        s_last_swap = now_ms;
-    } else if ((now_ms - s_last_swap) >= LCD_ZONE_SWAP_MS) {
-        s_last_swap = now_ms;
-        s_disp_zone ^= 1u;
     }
 
     if ((now_ms - s_last_ms) < LCD_REFRESH_MS) {
@@ -335,24 +391,28 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
         lcd_encode_time(s_frame_buf, disp_sec);
     }
 
-    /* Vlhkost do bajtů [9..10] dle FUN_08005080 (bit 0 = ikona %) */
-    if (!(em == LCD_EDIT_RH_TARGET && blink_off) &&
-        !(cycle_active && cycle->phase == DRY_CYCLE_RH_FINISH && ((now_ms / 500u) & 1u))) {
+    /* Humidity digits also carry the droplet and RH symbols in bit 0. */
+    if (!z->aht_valid) {
+        s_frame_buf[9] = 0x04u;
+        s_frame_buf[10] = 0x04u;
+    } else if (!(em == LCD_EDIT_RH_TARGET && blink_off) &&
+               !(cycle_active && cycle->phase == DRY_CYCLE_RH_FINISH && ((now_ms / 500u) & 1u))) {
         s_frame_buf[9]  = (uint8_t)(LCD_DIGITS[(rh / 10u) % 10u] | 0x01u);
         s_frame_buf[10] = (uint8_t)(LCD_DIGITS[rh % 10u] | 0x01u);
     }
 
     /* Teplota do bajtů [11..12] (při editaci teploty blikají číslice, ikona °C/°F svítí) */
-    if (em == LCD_EDIT_TEMP && blink_off) {
+    if (!z->aht_valid) {
+        s_frame_buf[11] = 0x04u;
+        s_frame_buf[12] = 0x04u;
+    } else if (em == LCD_EDIT_TEMP && blink_off) {
         s_frame_buf[11] = 0x00u;
         s_frame_buf[12] = s_unit_f ? 0x00u : 0x01u;
     } else {
         s_frame_buf[11] = (uint8_t)(LCD_DIGITS[(temp / 10u) % 10u] | (temp >= 100u ? 0x01u : 0x00u));
-        s_frame_buf[12] = (uint8_t)(LCD_DIGITS[temp % 10u] | (s_unit_f ? 0x00u : 0x01u));
+        s_frame_buf[12] = (uint8_t)(LCD_DIGITS[temp % 10u] | 0x01u); /* humidity percent symbol */
     }
-    if (s_unit_f) {
-        s_frame_buf[LCD_UNIT_F_BYTE] |= LCD_UNIT_F_MASK;
-    }
+    s_frame_buf[LCD_UNIT_BYTE] |= s_unit_f ? LCD_UNIT_F_MASK : LCD_UNIT_C_MASK;
 
     /* Indikátor vybrané komory L / R */
     if (s_disp_zone == 0u) {
@@ -377,8 +437,10 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
     }
 
     /* Název filamentu do bajtů [14..19] (při editaci presetu bliká) */
-    if (cycle_active && cycle->phase == DRY_CYCLE_PREHEAT) {
-        memcpy(&s_frame_buf[14], LCD_PREHEAT_LABEL, sizeof(LCD_PREHEAT_LABEL));
+    if (!z->aht_valid || z->fault == FAULT_SENSOR) {
+        lcd_encode_text(s_frame_buf, lcd_sensor_label());
+    } else if (cycle_active && cycle->phase == DRY_CYCLE_PREHEAT) {
+        lcd_encode_text(s_frame_buf, lcd_preheat_label());
     } else if (em == LCD_EDIT_PRESET && !blink_off) {
         for (uint8_t i = 0u; i < PRESET_LABEL_MAX; i++) {
             s_frame_buf[14u + i] = lcd_encode_label_char(s_preview_label[s_disp_zone][i]);
@@ -388,7 +450,7 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
                                ? LCD_RH_ON_LABEL : LCD_RH_OFF_LABEL;
         memcpy(&s_frame_buf[14], label, 6u);
     } else if (em == LCD_EDIT_RH_TARGET) {
-        memcpy(&s_frame_buf[14], LCD_RH_SET_LABEL, sizeof(LCD_RH_SET_LABEL));
+        lcd_encode_text(s_frame_buf, lcd_rh_set_label());
     } else if (running || em != LCD_EDIT_NONE) {
         float fil_t = running ? z->target_c : s_preview_t[s_disp_zone];
         uint8_t fidx = lcd_pick_filament(fil_t);
@@ -396,6 +458,16 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
     } else {
         memset(&s_frame_buf[14], 0x04u, 6u);
     }
+
+    /* Fixed key and status symbols from the X4L display map. */
+    s_frame_buf[2]  |= 0x10u; /* TIME */
+    s_frame_buf[3]  |= 0x10u; /* gear */
+    s_frame_buf[5]  |= 0x10u; /* arrow up */
+    s_frame_buf[7]  |= 0x10u; /* arrow down */
+    s_frame_buf[13] |= 0x08u; /* PV */
+    s_frame_buf[15] |= 0x01u; /* L/R key */
+    s_frame_buf[19] |= 0x01u; /* material */
+    s_frame_buf[running ? 16u : 18u] |= 0x01u; /* ON / OFF */
 
     lcd_hw_send_frame(s_frame_buf, LCD_FRAME_LEN);
 }

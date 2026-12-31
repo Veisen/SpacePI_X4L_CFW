@@ -54,13 +54,14 @@
 #define LCD_REFRESH_MS         350u     /* Neblokující refresh */
 
 /* Verze FW a sdílená konfigurace bootloaderu (GD32F303CB: 128KB Flash, 32KB SRAM) */
-#define FW_VERSION_STR      "X4L-1.4.0"
+#define FW_VERSION_STR      "X4L-1.4.4"
 #define APP_BASE_ADDR       0x08002000u   /* +8 KB pro bootloader */
 #define APP_MAX_SIZE        (120u * 1024u)
 #define FLASH_PAGE_SIZE     2048u         /* GD32F303CB má 2KB stránky */
 #define BOOT_MAGIC_ADDR     0x20007FF0u   /* Konec 32KB SRAM */
 #define BOOT_MAGIC_VALUE    0xB007C0DEu
 
-/* Pozice segmentu °F na LCD (ověř přes UART příkaz: LCDTEST <byte> <mask>) */
-#define LCD_UNIT_F_BYTE     13u
-#define LCD_UNIT_F_MASK     0x01u
+/* Jednotky velké teploty v byte 13: stupeň + spodní C / prostřední F segment. */
+#define LCD_UNIT_BYTE       13u
+#define LCD_UNIT_C_MASK     0x03u
+#define LCD_UNIT_F_MASK     0x06u
