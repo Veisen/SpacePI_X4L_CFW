@@ -82,6 +82,8 @@ The LCD shows the selected chamber (L/R), temperature, humidity, remaining time,
 
 The web UI displays converted temperatures and converts entries back to Celsius before sending control commands. Temperature control and safety limits remain in Celsius internally; HTTP and MQTT temperature values also remain in Celsius for API compatibility.
 
+For the button sequence and annotated photos, see the [illustrated LCD and local-controls guide (Czech)](./docs/lcd-guide-cs.md).
+
 ### HTTP and MQTT quick reference
 
 The HTTP API is available on the ESP32 on the local network:
