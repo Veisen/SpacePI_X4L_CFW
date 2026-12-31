@@ -1,51 +1,52 @@
 # Návod k LCD a místnímu ovládání
 
-Tento návod popisuje tlačítka na panelu Space Pi X4L a údaje na segmentovém LCD. ESP32 není potřeba k místnímu ovládání sušičky; pokud je ale připojené, pokračuje v synchronizaci nastavení a webového ovládání.
+**Jazyky:** [English](lcd-guide-en.md) | Čeština | [Deutsch](lcd-guide-de.md) | [Polski](lcd-guide-pl.md)
 
-Před manipulací uvnitř sušičky ji odpoj od síťového napájení. Fotografie zapojení níže jsou pouze orientační.
+Tento návod popisuje tlačítka na panelu **Space Pi X4L** a údaje na segmentovém LCD přesně podle aktuálního firmwaru (`X4L-1.4.7`). ESP32 není pro místní ovládání nutný; pokud je připojený, průběžně synchronizuje jazyk, jednotku teploty, profily i kalibraci.
+
+Před otevřením sušičky ji vždy odpoj ze síťového napájení.
 
 ## Tlačítka
 
 | Tlačítko | Krátký stisk | Dlouhý stisk |
 | --- | --- | --- |
-| `L/R` | Přepne vybranou komoru mezi levou (`L`) a pravou (`R`). | — |
-| `+` | Zvýší právě upravovanou hodnotu. Pokud se neupravuje žádná položka, začne upravovat teplotu. | — |
-| `−` | Sníží právě upravovanou hodnotu. Pokud se neupravuje žádná položka, začne upravovat teplotu. | — |
-| `SET` / tlačítko s ozubeným kolem | Přejde na další položku k úpravě. | Podržením alespoň 1,5 sekundy spustí nebo zastaví vybranou komoru. |
+| `L/R` (`PA2`) | Přepne vybranou komoru mezi levou (`L`) a pravou (`R`). Pokud právě upravuješ hodnotu, úprava se na původní komoře ukončí. | — |
+| `+` (`PA4`) | Zvýší upravovanou hodnotu. Na běžné obrazovce spustí úpravu teploty. | — |
+| `−` (`PA3`) | Sníží upravovanou hodnotu. Na běžné obrazovce spustí úpravu teploty. | — |
+| `SET` / ozubené kolo (`PA5`) | Posune se na další položku k úpravě. | Podržením alespoň **1,5 s** spustí nebo zastaví vybranou komoru. |
 
-Po krátkém stisku `SET` se položky cyklí v tomto pořadí:
+Po krátkém stisku `SET` se režim úprav cyklí v tomto pořadí:
 
-1. Teplota
-2. Doba sušení
-3. Filamentový profil
-4. Dokončení podle vlhkosti zapnuto/vypnuto
-5. Cílová vlhkost pro dokončení
-6. Návrat na běžné zobrazení
+1. **Teplota** — číslice teploty blikají, `+` / `−` mění o `1 °C` (nebo `1 °F` v režimu Fahrenheit) v rozsahu `35 °C` až `70 °C` (případně `90 °C` v High-Temp režimu).
+2. **Doba sušení** — čas bliká, `+` / `−` mění o `30 min` v rozsahu `0:30` až `24:00`.
+3. **Filamentový profil** — název profilu bliká, `+` / `−` přepíná uložené profily (bez ESP32 jsou k dispozici 4 výchozí: `PLA`, `TPU`, `PETG`, `PC`; s ESP32 až 12). Samotný průchod přes tuto položku tlačítkem `SET` nepřepíše běžící teplotu ani čas, dokud nezmáčkneš `+` / `−`.
+4. **Dokončení podle vlhkosti (zapnuto/vypnuto)** — zobrazí se `RH-ON` nebo `RH-OFF`. `+` zapne, `−` vypne.
+5. **Cílová vlhkost pro dokončení** — zobrazí se popisek `RH CIL` a hodnota RH bliká, `+` / `−` mění o `1 %` v rozsahu `5–60 %` (výchozí `20 %`).
+6. **Návrat na běžné zobrazení**.
 
-Upravovaná čísla nebo profil blikají, pokud to daná obrazovka podporuje. V režimu dokončení podle vlhkosti LCD zobrazuje stav `ON` nebo `OFF`. Stisk `+` / `−` mění teplotu o jeden stupeň zvolené jednotky, dobu o 30 minut, profil přepíná na další/předchozí a cílovou vlhkost mění o jeden procentní bod. Průchod přes položku profilu tlačítkem `SET` sám o sobě nepřepíše běžící nastavení, dokud nezmáčkneš `+` / `−`. U běžící komory se změny použijí ihned.
-
-Pokud se pět sekund nestiskne žádné tlačítko, úprava skončí a LCD se vrátí na běžnou obrazovku. Běžící sušení tím neskončí. Dlouhé podržení `SET` komoru spustí nebo zastaví.
+U běžící komory se změna pomocí `+` / `−` použije okamžitě (buď se pošle přes ESP32 jako `BTN APPLY`, nebo se lokálně aktualizuje cyklus na GD32). Pokud se **5 sekund** nestiskne žádné tlačítko, režim úprav se ukončí bez zastavení běžícího sušení.
 
 ## Co LCD zobrazuje
 
-- `L` nebo `R` označuje vybranou komoru.
-- Teplota a symbol `°C` / `°F` ukazují aktuální teplotu; při úpravě teploty se místo ní zobrazuje upravovaná hodnota.
-- Hodnota RH je relativní vlhkost. Čas při sušení ukazuje zbývající dobu.
-- Název profilu nebo krátký stavový popisek se zobrazuje na konci LCD. Segmentový displej nemá plnou znakovou sadu, proto jsou popisky zkrácené nebo přepsané bez diakritiky.
-- Animovaný indikátor ukazuje, že je zapnuté topení.
+- **`L` nebo `R`** označuje aktuálně zobrazenou a ovládanou komoru.
+- **Teplota a `°C` / `°F`** ukazují aktuální teplotu z AHT20 (při úpravě teploty nebo profilu náhled cílové teploty).
+- **RH (%)** ukazuje relativní vlhkost (při úpravě cílové vlhkosti blikající cíl; během fáze doušušování podle RH hodnota bliká).
+- **Čas (`HH:MM:SS`)**:
+  - při **předehřevu** (`PRED`) zobrazuje nastavenou délku cyklu (odpočet začne po 30 s stabilního dosažení cíle),
+  - při **sušení** zobrazuje zbývající dobu sušení,
+  - při **doušušování podle RH** zobrazuje zbývající limit prodloužení (až 4 hodiny).
+- **Animovaný 7dílný indikátor** běží plynule vždy, když je topení aktivně požadováno (`ptc_active`) jak při předehřevu, tak při sušení.
+- **Textový popisek (6 znaků)** ukazuje název profilu, `PRED` při předehřevu, `RH-ON`/`RH-OFF`, `RH CIL` nebo `CIDLO` při chybě čidla (chyba AHT20 se vyhodnotí až po 3 po sobě jdoucích neplatných čteních). Kvůli limitu 7segmentového displeje se nepoužívá diakritika a některá písmena (`K`, `M`, `W`, `X`) se zobrazí jako `-`.
+- Zablokovaná bezpečnostní chyba **`HEATER_STUCK_ON`** se nedá zrušit tlačítky — nejprve zkontroluj hardware topení/spínání a poté zařízení vypni a zapni.
 
-Fotografie propojení LCD, ESP32-C3 a řídicí desky (včetně červeného 5V kabelu z konektoru LCD a UART vodičů) najdeš v části [Zapojení v českém README](README.cs.md#zapojení-uart-a-napájení-z-lcd). Tlačítka ovládej z přední strany panelu.
+## Volba jazyka a jednotek °C / °F
 
-## Volba °C / °F
+Jazyk i jednotku teploty vybereš v horní liště nového webového rozhraní (případně na stránkách `/setup` a `/update`). Obě volby jsou uložené v ESP32 a při aktivním spojení se synchronizují na LCD.
 
-Jednotku zvol v rozbalovacím seznamu **Jednotky teploty** (v angličtině **Temperature unit**) v horní části webového dashboardu, případně v Nastavení nebo na stránce Update. Volba je společná pro zařízení, ukládá se v ESP32 a při aktivním spojení ESP32–GD32 předá LCD. Místní tlačítka jednotku nepřepínají.
+![Nové webové rozhraní Space Pi X4L s výběrem jazyka a jednotky teploty v horní liště.](./images/dryer-web-dashboard.png)
 
-![Dashboard s výběrem jazyka a teplotní jednotky v horní části.](./images/dryer-web-dashboard.png)
-
-*Snímek zachycuje předchozí rozložení webového rozhraní; volba jazyka a jednotky teploty zůstává v horní liště i v novém designu.*
-
-Převod ovlivňuje pouze zobrazení a hodnoty zadávané ve webovém UI. Regulace, bezpečnostní limity i hodnoty HTTP/MQTT API zůstávají v °C. Pokud se GD32 restartuje, zatímco je ESP32 odpojené, LCD do dalšího spojení s ESP32 používá °C.
+Místní tlačítka jednotku ani jazyk nepřepínají. Převod °C / °F ovlivňuje jen zobrazení a vstupy; regulace, bezpečnostní limity i HTTP/MQTT API zůstávají uvnitř v °C. Po restartu GD32 bez připojeného ESP32 se LCD spustí s výchozí **češtinou** a **°C**, dokud se ESP32 znovu nespojí.
 
 ## Fotografie zapojení
 
-Fotografie propojení UART, GND a 5 V napájení z konektoru LCD najdeš přehledně popsané v [README.cs.md](README.cs.md#zapojení-uart-a-napájení-z-lcd) (nebo v anglickém [README.md](../README.md#wiring)). Před zapojením vždy ověř revizi své desky a napětí multimetrem.
+Fotografie propojení UART, GND a červeného 5V kabelu z konektoru LCD najdeš v části [Zapojení v českém README](README.cs.md#zapojení-uart-a-napájení-z-lcd) (nebo v anglickém [README.md](../README.md#wiring)). Před zapojením vždy ověř revizi své desky a napětí multimetrem.

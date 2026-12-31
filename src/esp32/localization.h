@@ -30,7 +30,7 @@ const LANGUAGES={
     cancel:"Zrušit",deleteConfirm:"Smazat profil?",presetDeleteFailed:"Profil se nepodařilo smazat.",
     nameHint:"A–Z, 0–9 (max 6 znaků)",manualControl:"Ruční nastavení",advancedSettings:"Auto-Dry a kalibrace",
     rhTargetLabel:"Cílová vlhkost (RH)",durationLabel:"Doba sušení",rhFinishShort:"RH ≤",
-    heater:"Topení",lastOneHint:"Musí zůstat aspoň 1 profil",customTemp:"Teplota"
+    heater:"Topení",lastOneHint:"Musí zůstat aspoň 1 profil",customTemp:"Teplota",temperatureLabel:"Teplota"
   },
   en:{
     lang:"Language",temperatureUnit:"Temperature unit",dashboard:"Dashboard",setup:"Settings",setupTitle:"Wi-Fi & MQTT setup",
@@ -60,7 +60,7 @@ const LANGUAGES={
     cancel:"Cancel",deleteConfirm:"Delete profile?",presetDeleteFailed:"Could not delete profile.",
     nameHint:"A–Z, 0–9 (max 6 chars)",manualControl:"Manual control",advancedSettings:"Auto-Dry & calibration",
     rhTargetLabel:"Target humidity (RH)",durationLabel:"Duration",rhFinishShort:"RH ≤",
-    heater:"Heater",lastOneHint:"At least 1 profile required",customTemp:"Target"
+    heater:"Heater",lastOneHint:"At least 1 profile required",customTemp:"Target",temperatureLabel:"Temperature"
   },
   de:{
     lang:"Sprache",temperatureUnit:"Temperatureinheit",dashboard:"Übersicht",setup:"Einstellungen",setupTitle:"WLAN- und MQTT-Einrichtung",
@@ -90,7 +90,7 @@ const LANGUAGES={
     cancel:"Abbrechen",deleteConfirm:"Profil löschen?",presetDeleteFailed:"Profil konnte nicht gelöscht werden.",
     nameHint:"A–Z, 0–9 (max. 6 Zeichen)",manualControl:"Manuelle Steuerung",advancedSettings:"Auto-Dry & Kalibrierung",
     rhTargetLabel:"Ziel-Feuchte (RH)",durationLabel:"Dauer",rhFinishShort:"RH ≤",
-    heater:"Heizung",lastOneHint:"Mindestens 1 Profil erforderlich",customTemp:"Temperatur"
+    heater:"Heizung",lastOneHint:"Mindestens 1 Profil erforderlich",customTemp:"Temperatur",temperatureLabel:"Temperatur"
   },
   pl:{
     lang:"Język",temperatureUnit:"Jednostka temperatury",dashboard:"Panel",setup:"Ustawienia",setupTitle:"Konfiguracja Wi-Fi i MQTT",
@@ -120,7 +120,7 @@ const LANGUAGES={
     cancel:"Anuluj",deleteConfirm:"Usunąć profil?",presetDeleteFailed:"Nie udało się usunąć profilu.",
     nameHint:"A–Z, 0–9 (maks. 6 znaków)",manualControl:"Sterowanie ręczne",advancedSettings:"Auto-Dry i kalibracja",
     rhTargetLabel:"Docelowa wilgotność (RH)",durationLabel:"Czas",rhFinishShort:"RH ≤",
-    heater:"Grzałka",lastOneHint:"Wymagany co najmniej 1 profil",customTemp:"Temperatura"
+    heater:"Grzałka",lastOneHint:"Wymagany co najmniej 1 profil",customTemp:"Temperatura",temperatureLabel:"Temperatura"
   },
   sk:{
     lang:"Jazyk",temperatureUnit:"Jednotky teploty",dashboard:"Ovládanie",setup:"Nastavenia",setupTitle:"Nastavenie Wi-Fi a MQTT",
@@ -150,7 +150,7 @@ const LANGUAGES={
     cancel:"Zrušiť",deleteConfirm:"Zmazať profil?",presetDeleteFailed:"Profil sa nepodarilo zmazať.",
     nameHint:"A–Z, 0–9 (max. 6 znakov)",manualControl:"Ručné ovládanie",advancedSettings:"Auto-Dry a kalibrácia",
     rhTargetLabel:"Cieľová vlhkosť (RH)",durationLabel:"Doba sušenia",rhFinishShort:"RH ≤",
-    heater:"Kúrenie",lastOneHint:"Musí zostať aspoň 1 profil",customTemp:"Teplota"
+    heater:"Kúrenie",lastOneHint:"Musí zostať aspoň 1 profil",customTemp:"Teplota",temperatureLabel:"Teplota"
   },
   ru:{
     lang:"Язык",temperatureUnit:"Единицы температуры",dashboard:"Панель",setup:"Настройки",setupTitle:"Настройка Wi-Fi и MQTT",
@@ -180,7 +180,7 @@ const LANGUAGES={
     cancel:"Отмена",deleteConfirm:"Удалить профиль?",presetDeleteFailed:"Не удалось удалить профиль.",
     nameHint:"A–Z, 0–9 (макс. 6 симв.)",manualControl:"Ручное управление",advancedSettings:"Auto-Dry и калибровка",
     rhTargetLabel:"Целевая влажность (RH)",durationLabel:"Длительность",rhFinishShort:"RH ≤",
-    heater:"Нагрев",lastOneHint:"Нужен хотя бы 1 профиль",customTemp:"Темп."
+    heater:"Нагрев",lastOneHint:"Нужен хотя бы 1 профиль",customTemp:"Темп.",temperatureLabel:"Температура"
   },
   fr:{
     lang:"Langue",temperatureUnit:"Unité de température",dashboard:"Tableau de bord",setup:"Réglages",setupTitle:"Configuration Wi-Fi et MQTT",
@@ -210,7 +210,7 @@ const LANGUAGES={
     cancel:"Annuler",deleteConfirm:"Supprimer le profil ?",presetDeleteFailed:"Impossible de supprimer le profil.",
     nameHint:"A–Z, 0–9 (max 6 car.)",manualControl:"Contrôle manuel",advancedSettings:"Auto-Dry & étalonnage",
     rhTargetLabel:"Humidité cible (RH)",durationLabel:"Durée",rhFinishShort:"RH ≤",
-    heater:"Chauffe",lastOneHint:"Au moins 1 profil requis",customTemp:"Cible"
+    heater:"Chauffe",lastOneHint:"Au moins 1 profil requis",customTemp:"Cible",temperatureLabel:"Température"
   },
   es:{
     lang:"Idioma",temperatureUnit:"Unidad de temperatura",dashboard:"Panel",setup:"Ajustes",setupTitle:"Configuración de Wi-Fi y MQTT",
@@ -240,7 +240,7 @@ const LANGUAGES={
     cancel:"Cancelar",deleteConfirm:"¿Eliminar perfil?",presetDeleteFailed:"No se pudo eliminar el perfil.",
     nameHint:"A–Z, 0–9 (máx. 6 car.)",manualControl:"Control manual",advancedSettings:"Auto-Dry y calibración",
     rhTargetLabel:"Humedad objetivo (RH)",durationLabel:"Duración",rhFinishShort:"RH ≤",
-    heater:"Calefactor",lastOneHint:"Se requiere al menos 1 perfil",customTemp:"Objetivo"
+    heater:"Calefactor",lastOneHint:"Se requiere al menos 1 perfil",customTemp:"Objetivo",temperatureLabel:"Temperatura"
   }
 };
 let currentLanguage="cs";

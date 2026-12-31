@@ -83,7 +83,7 @@ The LCD shows the selected chamber (`L`/`R`), temperature, humidity, remaining t
 - Press `+` / `−` to start editing temperature from the main screen or adjust the active value (1° in selected unit, 30 min, 1% RH, or switch profile).
 - Hold `SET` for at least 1.5 seconds to start or stop the selected chamber.
 
-For the button sequence and details, see the [LCD and local-controls guide (Czech)](docs/lcd-guide-cs.md).
+For the button sequence and details, see the [LCD and local-controls guide](docs/lcd-guide-en.md) (also in [CS](docs/lcd-guide-cs.md) / [DE](docs/lcd-guide-de.md) / [PL](docs/lcd-guide-pl.md)).
 
 ### HTTP and MQTT quick reference
 

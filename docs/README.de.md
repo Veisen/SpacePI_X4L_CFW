@@ -20,6 +20,8 @@ Lokale Custom-Firmware für den **Creality Space Pi X4L**: **GD32F303CB**-Steuer
 - 8 Sprachen (CZ, EN, DE, PL, SK, RU, FR, ES) und geräteweite Umschaltung **°C / °F** (inkl. LCD-Sync).
 - **Sicherheitsfunktionen:** Watchdog, 85 °C / 105 °C Kammerabschaltung, 140 °C NTC-Schutz, AHT20-Debounce (3 Fehler in Folge), `HEATER_NO_RISE` (wird nicht mehr durch ESP32-TTL-Refresh zurückgesetzt), `HEATER_STUCK_ON`-Latch, Lüftervorlauf (3 s) und Nachlauf.
 
+Eine ausführliche Beschreibung der Tasten und Anzeigen findest du in der [LCD- und Tastenanleitung](lcd-guide-de.md).
+
 ## Verkabelung (UART und 5 V vom LCD-Anschluss)
 
 | GD32F303CB / Platine | ESP32-C3 Super Mini | Funktion | Kabelfarbe auf Fotos |

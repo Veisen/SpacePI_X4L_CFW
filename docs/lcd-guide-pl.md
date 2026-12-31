@@ -1,0 +1,49 @@
+# Instrukcja LCD i sterowania lokalnego
+
+**Języki:** [English](lcd-guide-en.md) | [Čeština](lcd-guide-cs.md) | [Deutsch](lcd-guide-de.md) | Polski
+
+Ten poradnik opisuje przyciski oraz wyświetlacz LCD suszarki **Space Pi X4L** zgodnie z firmware `X4L-1.4.7`. Do obsługi lokalnej nie jest wymagany ESP32; po podłączeniu synchronizuje on język, jednostkę temperatury, profile i kalibrację.
+
+Przed otwarciem suszarki zawsze odłącz ją od sieci 230 V.
+
+## Przyciski
+
+| Przycisk | Krótkie naciśnięcie | Długie naciśnięcie |
+| --- | --- | --- |
+| `L/R` (`PA2`) | Przełącza wybraną komorę między lewą (`L`) a prawą (`R`). Przerywa edycję poprzedniej komory. | — |
+| `+` (`PA4`) | Zwiększa edytowaną wartość. Z ekranu głównego uruchamia edycję temperatury. | — |
+| `−` (`PA3`) | Zmniejsza edytowaną wartość. Z ekranu głównego uruchamia edycję temperatury. | — |
+| `SET` / koło zębate (`PA5`) | Przechodzi do kolejnego ustawienia. | Przytrzymanie przez co najmniej **1,5 s** uruchamia lub zatrzymuje komorę. |
+
+Krótkie naciśnięcie `SET` przełącza tryby w kolejności:
+
+1. **Temperatura** — cyfry migają; `+` / `−` zmienia o `1 °C` (lub `1 °F`) w zakresie `35–70 °C` (`90 °C` w trybie High-Temp).
+2. **Czas suszenia** — zegar miga; `+` / `−` zmienia co `30 min` (`0:30`–`24:00`).
+3. **Profil filamentu** — nazwa profilu miga; `+` / `−` przełącza profile (offline 4 domyślne: `PLA`, `TPU`, `PETG`, `PC`; z ESP32 do 12). Samo przejście przyciskiem `SET` nie nadpisuje działającego cyklu, dopóki nie naciśniesz `+` / `−`.
+4. **Zakończenie przy wilgotności (wł./wył.)** — pokazuje `RH-ON` lub `RH-OFF`. `+` włącza, `−` wyłącza.
+5. **Docelowa wilgotność** — pokazuje `RH CEL`, cyfry RH migają; `+` / `−` zmienia o `1%` (`5–60%`, domyślnie `20%`).
+6. **Powrót do widoku głównego**.
+
+W działającej komorze zmiany `+` / `−` działają od razu. Po **5 sekundach** bezczynności tryb edycji wyłącza się bez przerywania suszenia.
+
+## Co pokazuje LCD
+
+- **`L` / `R`**: aktywna komora.
+- **Temperatura i `°C` / `°F`**: bieżący odczyt AHT20 (lub podgląd celu w trybie edycji).
+- **RH (%)**: wilgotność względna (miga podczas edycji celu oraz w fazie dosuszania RH).
+- **Czas (`HH:MM:SS`)**: podczas nagrzewania (`PODGR`) pokazuje ustawiony czas (odliczanie rusza po 30 s stabilnej temperatury), podczas suszenia pozostały czas, a w fazie RH pozostały limit wydłużenia (do 4 h).
+- **7-segmentowa animacja grzania**: działa płynnie zawsze przy aktywnym żądaniu grzania (`ptc_active`).
+- **Etykieta 6-znakowa**: nazwa profilu, `PODGR`, `RH-ON`/`RH-OFF`, `RH CEL` albo `SENSOR` przy błędzie czujnika (AHT20 po 3 kolejnych nieudanych odczytach). Litery `K`, `M`, `W`, `X` wyświetlają się jako `-`.
+- Zatrzask **`HEATER_STUCK_ON`** nie znika po naciśnięciu przycisku — sprawdź sprzęt i uruchom urządzenie ponownie.
+
+## Wybór języka i °C / °F
+
+Język i jednostkę wybierzesz w górnym pasku nowego panelu webowego (lub na `/setup` i `/update`).
+
+![Nowy panel webowy Space Pi X4L z wyborem języka i jednostki temperatury.](./images/dryer-web-dashboard.png)
+
+Po restarcie GD32 bez ESP32 wyświetlacz startuje z językiem **czeskim** i **°C** do momentu ponownego połączenia.
+
+## Zdjęcia okablowania
+
+Zdjęcia podłączenia UART, GND i czerwonego przewodu 5 V ze złącza LCD znajdziesz w [README.pl.md](README.pl.md#okablowanie-uart-i-zasilanie-5-v-z-gniazda-lcd).

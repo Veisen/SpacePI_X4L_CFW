@@ -1903,7 +1903,7 @@ $('zones').innerHTML=[0,1].map(i=>`
   </div>
   <div class="hero">
     <div class="metric">
-      <div class="lbl" data-i18n="customTemp">Temp</div>
+      <div class="lbl" data-i18n="temperatureLabel">Temperature</div>
       <div class="val"><span id="t${i}">--</span><span class="unit" data-temperature-unit>°C</span></div>
     </div>
     <div class="metric">
@@ -1913,8 +1913,8 @@ $('zones').innerHTML=[0,1].map(i=>`
   </div>
   <div class="chips">
     <span class="pill">NTC: <b id="ntc${i}">--</b> <span data-temperature-unit>°C</span></span>
-    <span id="ptcPill${i}" class="pill">PTC: <b id="ptc${i}">OFF</b></span>
-    <span id="fanPill${i}" class="pill"><span data-i18n="fan">FAN</span>: <b id="fan${i}">OFF</b></span>
+    <span id="ptcPill${i}" class="pill"><span>PTC: <b id="ptc${i}">OFF</b></span></span>
+    <span id="fanPill${i}" class="pill"><span><span data-i18n="fan">FAN</span>: <b id="fan${i}">OFF</b></span></span>
     <span id="rhProgPill${i}" class="pill" style="display:none"></span>
   </div>
   <div class="meta">

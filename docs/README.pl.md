@@ -20,6 +20,8 @@ Lokalne custom firmware dla **Creality Space Pi X4L**: kontroler **GD32F303CB** 
 - 8 języków (CZ, EN, DE, PL, SK, RU, FR, ES) oraz globalny wybór **°C / °F** (synchronizowany z LCD).
 - **Zabezpieczenia:** watchdog, odcięcie komory 85 °C / 105 °C, limit NTC 140 °C, debounce błędów AHT20 (3 kolejne błędy), `HEATER_NO_RISE`, zatrzask `HEATER_STUCK_ON`, wyprzedzenie i wybieg wentylatorów.
 
+Szczegółowy opis przycisków i wyświetlacza znajdziesz w [instrukcji LCD i sterowania lokalnego](lcd-guide-pl.md).
+
 ## Okablowanie (UART i zasilanie 5 V z gniazda LCD)
 
 | GD32F303CB / Płyta | ESP32-C3 Super Mini | Funkcja | Kolor przewodu na zdjęciach |
