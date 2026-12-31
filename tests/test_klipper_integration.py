@@ -284,6 +284,31 @@ class HttpDryerStatusTests(unittest.TestCase):
         self.assertEqual(status["fault_str"], "OVERTEMP")
         self.assertEqual(status["ntc_c"], 88.0)
 
+    def test_register_pin_config_sets_access_tracking_and_status(self):
+        class FakeConfigFile:
+            def __init__(self):
+                self.access_tracking = {}
+                self.status_settings = {}
+                self.status_raw_config = {}
+
+        cfg = FakeConfigFile()
+
+        class FakePrinter:
+            def lookup_object(self, name):
+                assert name == "configfile"
+                return cfg
+
+        heater = HttpDryerHeater.__new__(HttpDryerHeater)
+        heater.printer = FakePrinter()
+        heater.pin_section = "output_pin dryer_l_time"
+        heater.max_hours = 12.0
+        heater._register_pin_config()
+
+        self.assertEqual(cfg.access_tracking[("output_pin dryer_l_time", "pwm")], True)
+        self.assertEqual(cfg.access_tracking[("output_pin dryer_l_time", "scale")], 12.0)
+        self.assertEqual(cfg.status_settings["output_pin dryer_l_time"]["pwm"], True)
+        self.assertEqual(cfg.status_raw_config["output_pin dryer_l_time"]["pwm"], "True")
+
 
 if __name__ == "__main__":
     unittest.main()

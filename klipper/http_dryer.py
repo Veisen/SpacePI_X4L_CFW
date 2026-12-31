@@ -100,18 +100,9 @@ class HttpDryerHeater:
 
         # 2) Virtuální output_pin -> slider v panelu Různé (Miscellaneous)
         self.pin_name = f"{self.short_name}_time"
-        pin_section = f"output_pin {self.pin_name}"
-        self.printer.add_object(pin_section, _DryerTimePin(self))
-
-        configfile = self.printer.lookup_object("configfile")
-        configfile.status_settings[pin_section] = {
-            "pwm": True,
-            "scale": float(self.max_hours),
-        }
-        configfile.status_raw_config[pin_section] = {
-            "pwm": "True",
-            "scale": str(self.max_hours),
-        }
+        self.pin_section = f"output_pin {self.pin_name}"
+        self.printer.add_object(self.pin_section, _DryerTimePin(self))
+        self._register_pin_config()
 
         # 3) G-code příkazy (SET_PIN volá přímo slider z Mainsailu)
         gcode = self.printer.lookup_object("gcode")
@@ -135,7 +126,26 @@ class HttpDryerHeater:
         threading.Thread(target=self._poll_loop, daemon=True).start()
         threading.Thread(target=self._cmd_loop, daemon=True).start()
 
+    def _register_pin_config(self):
+        # Klipper rebuilds status_settings from access_tracking during startup,
+        # so writing only status_settings in __init__ gets wiped before ready.
+        configfile = self.printer.lookup_object("configfile")
+        if hasattr(configfile, "access_tracking"):
+            configfile.access_tracking[(self.pin_section, "pwm")] = True
+            configfile.access_tracking[(self.pin_section, "scale")] = float(self.max_hours)
+        if hasattr(configfile, "status_settings"):
+            configfile.status_settings[self.pin_section] = {
+                "pwm": True,
+                "scale": float(self.max_hours),
+            }
+        if hasattr(configfile, "status_raw_config"):
+            configfile.status_raw_config[self.pin_section] = {
+                "pwm": "True",
+                "scale": str(self.max_hours),
+            }
+
     def _on_ready(self):
+        self._register_pin_config()
         self._poll_enabled.set()
 
     def _on_disconnect(self):
