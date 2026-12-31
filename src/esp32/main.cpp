@@ -1970,9 +1970,11 @@ body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:v
 .brand{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .brand strong{font-size:1.12em;letter-spacing:.2px}
 .tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.84em;color:var(--mut)}
-.tools select{background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:5px 8px;font-size:.95em}
-.tools a{color:var(--info);text-decoration:none;padding:5px 9px;border-radius:8px;border:1px solid var(--bd);background:var(--bg)}
-.tools a:hover{border-color:var(--info)}
+.tools select,.tools a,.tools button{background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:0 10px;height:30px;font-size:.95em;font-family:inherit;font-weight:500;line-height:28px;display:inline-flex;align-items:center;text-decoration:none;cursor:pointer}
+.tools a{color:var(--info)}
+.tools button{color:var(--mut)}
+.tools a:hover,.tools button:hover,.tools select:hover{border-color:var(--info);color:var(--tx)}
+.tools button.on{color:#79c0ff;border-color:rgba(88,166,255,.5);background:rgba(88,166,255,.14)}
 .pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:.76em;font-weight:700;border:1px solid var(--bd);background:var(--bg);color:var(--mut);white-space:nowrap}
 .pill.ok{color:#56d364;border-color:rgba(46,160,67,.4);background:rgba(46,160,67,.12)}
 .pill.heat{color:#ffa657;border-color:rgba(240,136,62,.45);background:rgba(240,136,62,.14)}
@@ -2060,7 +2062,7 @@ details[open] summary{margin-bottom:8px;color:var(--tx)}
     <select data-unit-select aria-label="Unit"><option value="C">°C</option><option value="F">°F</option></select>
     <a href="/setup" data-i18n="setup">Settings</a>
     <a href="/update" data-i18n="ota">Update</a>
-    <button id="stbBtn" class="sec sm" onclick="toggleStandby()" data-i18n="standby">Standby</button>
+    <button id="stbBtn" type="button" onclick="toggleStandby()" data-i18n="standby">Standby</button>
   </div>
 </div>
 
@@ -2355,7 +2357,7 @@ async function upd(){
     isStandby=!!d.standby;
     $('stbBanner').className='upd-banner'+(isStandby?' show':'');
     $('stbBtn').textContent=tr(isStandby?'wakeUp':'standby');
-    $('stbBtn').className=isStandby?'sm':'sec sm';
+    $('stbBtn').className=isStandby?'on':'';
     $('hiBadge').style.display=d.hi_temp?'inline-flex':'none';
     d.zones.forEach((z,i)=>{
       $('inT'+i).min=temperatureFromC(30).toFixed(0);
