@@ -125,6 +125,13 @@ class HttpDryerHeater:
             self.cmd_SET_DRYER_TIME,
             desc="Nastavi cas suseni v minutach",
         )
+        gcode.register_mux_command(
+            "SET_HEATER_TEMPERATURE",
+            "HEATER",
+            self.short_name,
+            self.cmd_SET_HEATER_TEMPERATURE,
+            desc="Sets a heater temperature",
+        )
 
         self.printer.register_event_handler("klippy:ready", self._on_ready)
         self.printer.register_event_handler("klippy:disconnect", self._on_disconnect)
@@ -266,6 +273,12 @@ class HttpDryerHeater:
     def cmd_SET_DRYER_TIME(self, gcmd):
         mins = gcmd.get_int("MINUTES", self.default_minutes, minval=0, maxval=1440)
         self._apply_minutes(mins)
+
+    def cmd_SET_HEATER_TEMPERATURE(self, gcmd):
+        temp = gcmd.get_float("TARGET", 0.0)
+        if not math.isfinite(temp):
+            raise gcmd.error("TARGET must be finite")
+        self.set_temp(temp)
 
     def get_time_slider_value(self):
         max_s = self.max_hours * 3600.0

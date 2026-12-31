@@ -315,6 +315,25 @@ class HttpDryerStatusTests(unittest.TestCase):
         self.assertEqual(cfg.status_settings["heater_generic dryer_l"]["max_temp"], 70.0)
         self.assertEqual(cfg.status_raw_config["output_pin dryer_l_time"]["pwm"], "True")
 
+    def test_cmd_set_heater_temperature_updates_target_and_rejects_nan(self):
+        class FakeGcmd:
+            def __init__(self, target):
+                self._target = target
+
+            def get_float(self, name, default):
+                return self._target
+
+            def error(self, msg):
+                return ValueError(msg)
+
+        heater = HttpDryerHeater.__new__(HttpDryerHeater)
+        calls = []
+        heater.set_temp = calls.append
+        heater.cmd_SET_HEATER_TEMPERATURE(FakeGcmd(62.5))
+        self.assertEqual(calls, [62.5])
+        with self.assertRaisesRegex(ValueError, "finite"):
+            heater.cmd_SET_HEATER_TEMPERATURE(FakeGcmd(float("nan")))
+
 
 if __name__ == "__main__":
     unittest.main()
