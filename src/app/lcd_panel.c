@@ -194,6 +194,8 @@ static uint32_t s_last_ms     = 0;
 static uint8_t  s_disp_zone   = 0;
 static uint8_t  s_anim_step   = 0;
 static uint32_t s_anim_ms     = 0;
+static bool     s_blink_off   = false;
+static uint32_t s_blink_ms    = 0;
 static uint8_t  s_frame_buf[LCD_FRAME_LEN];
 static bool     s_unit_f      = false;
 static lcd_language_t s_language = LCD_LANG_CS;
@@ -221,6 +223,8 @@ void lcd_panel_init_start(uint32_t now_ms) {
     s_disp_zone = 0;
     s_anim_step = 0;
     s_anim_ms   = now_ms;
+    s_blink_off = false;
+    s_blink_ms  = now_ms;
     memset(s_frame_buf, 0, sizeof(s_frame_buf));
 }
 
@@ -255,6 +259,8 @@ void lcd_panel_set_edit(uint8_t ch, lcd_edit_mode_t mode, float preview_temp_c,
     }
     if (mode != LCD_EDIT_NONE) {
         s_disp_zone = ch; /* při editaci hned přepni na upravovanou komoru */
+        s_blink_off = false; /* při změně položky hned zobraz novou hodnotu */
+        s_blink_ms  = 0u;
     }
 }
 
@@ -365,7 +371,19 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
     lcd_edit_mode_t     em = s_edit_mode[s_disp_zone];
     bool cycle_active = (cycle->phase != DRY_CYCLE_IDLE);
     bool running   = (z->target_c > 1.0f && (z->ttl_remaining_s > 0u || cycle_active));
-    bool blink_off = (em != LCD_EDIT_NONE) && (((now_ms / 300u) & 1u) != 0u);
+    if (em != LCD_EDIT_NONE) {
+        if (s_blink_ms == 0u) {
+            s_blink_ms = now_ms;
+            s_blink_off = false;
+        } else if ((now_ms - s_blink_ms) >= LCD_REFRESH_MS) {
+            s_blink_ms = now_ms;
+            s_blink_off = !s_blink_off;
+        }
+    } else {
+        s_blink_off = false;
+        s_blink_ms = 0u;
+    }
+    bool blink_off = (em != LCD_EDIT_NONE) && s_blink_off;
 
     float disp_t_f = (em == LCD_EDIT_TEMP || em == LCD_EDIT_PRESET) ? s_preview_t[s_disp_zone] : z->temp_c;
     if (s_unit_f) {
@@ -444,19 +462,23 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
         s_anim_ms = now_ms;
     }
 
-    /* Název filamentu do bajtů [14..19] (při editaci presetu bliká) */
+    /* Název filamentu do bajtů [14..19] (při editaci presetu bliká na prázdno) */
     if (!z->aht_valid || z->fault == FAULT_SENSOR) {
         lcd_encode_text(s_frame_buf, lcd_sensor_label());
-    } else if (cycle_active && cycle->phase == DRY_CYCLE_PREHEAT) {
-        lcd_encode_text(s_frame_buf, lcd_preheat_label());
-    } else if (em == LCD_EDIT_PRESET && !blink_off) {
-        lcd_encode_text(s_frame_buf, s_preview_label[s_disp_zone]);
+    } else if (em == LCD_EDIT_PRESET) {
+        if (blink_off) {
+            memset(&s_frame_buf[14], 0x00u, 6u);
+        } else {
+            lcd_encode_text(s_frame_buf, s_preview_label[s_disp_zone]);
+        }
     } else if (em == LCD_EDIT_RH_FINISH) {
         const uint8_t *label = s_preview_rh_finish[s_disp_zone]
                                ? LCD_RH_ON_LABEL : LCD_RH_OFF_LABEL;
         memcpy(&s_frame_buf[14], label, 6u);
     } else if (em == LCD_EDIT_RH_TARGET) {
         lcd_encode_text(s_frame_buf, lcd_rh_set_label());
+    } else if (cycle_active && cycle->phase == DRY_CYCLE_PREHEAT) {
+        lcd_encode_text(s_frame_buf, lcd_preheat_label());
     } else if (running || em != LCD_EDIT_NONE) {
         float fil_t = running ? z->target_c : s_preview_t[s_disp_zone];
         uint8_t fidx = lcd_pick_filament(fil_t);
