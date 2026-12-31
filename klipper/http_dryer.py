@@ -1,8 +1,28 @@
 import json
 import logging
+import math
+import queue
 import threading
 import time
 import urllib.request
+
+
+_SHARED_POLL_LOCK = threading.Lock()
+_SHARED_STATUS_CACHE = {}  # url -> (timestamp, data)
+
+
+def _fetch_shared_status(status_url, max_age):
+    """Share /api/status responses across L/R zones to reduce load on ESP32."""
+    now = time.monotonic()
+    with _SHARED_POLL_LOCK:
+        cached = _SHARED_STATUS_CACHE.get(status_url)
+        if cached is not None and (now - cached[0]) < max_age:
+            return cached[1]
+    with urllib.request.urlopen(status_url, timeout=3.0) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    with _SHARED_POLL_LOCK:
+        _SHARED_STATUS_CACHE[status_url] = (time.monotonic(), data)
+    return data
 
 
 class _DryerTimePin:
@@ -39,16 +59,29 @@ class HttpDryerHeater:
         self.poll_interval = config.getfloat("poll_interval", 2.0, minval=1.0)
         self.min_temp = config.getfloat("min_temp", 0.0)
         self.max_temp = config.getfloat("max_temp", 70.0)
+        if not math.isfinite(self.min_temp) or not math.isfinite(self.max_temp):
+            raise config.error("min_temp and max_temp must be finite")
+        if self.min_temp > self.max_temp:
+            raise config.error("min_temp must be <= max_temp")
 
         self.minutes = self.default_minutes
         self.temp = 0.0
         self.rh = 0.0
         self.target = 0.0
         self.power = 0.0
+        self.fan = False
+        self.ntc_c = None
+        self.phase = "IDLE"
+        self.fault = 0
+        self.fault_str = "NONE"
+        self.gd32_online = False
         self.remaining_s = 0
         self._lock = threading.Lock()
         self._poll_enabled = threading.Event()
+        self._stop_event = threading.Event()
+        self._cmd_queue = queue.Queue()
         self._last_success_time = None
+        self._optimistic_until = 0.0
 
         # 1) Registrace do Klipper heaters -> panel Teploty v Mainsailu
         pheaters = self.printer.load_object(config, "heaters")
@@ -99,64 +132,107 @@ class HttpDryerHeater:
         self.printer.register_event_handler("klippy:ready", self._on_ready)
         self.printer.register_event_handler("klippy:disconnect", self._on_disconnect)
         threading.Thread(target=self._poll_loop, daemon=True).start()
+        threading.Thread(target=self._cmd_loop, daemon=True).start()
 
     def _on_ready(self):
         self._poll_enabled.set()
 
     def _on_disconnect(self):
         self._poll_enabled.clear()
+        self._stop_event.set()
+        self._cmd_queue.put(None)
+
+    def _apply_status_payload(self, data, now=None):
+        if now is None:
+            now = time.monotonic()
+        z = data["zones"][self.zone]
+        gd32_online = bool(data.get("online", True))
+        with self._lock:
+            temp_raw = z.get("temp_c")
+            rh_raw = z.get("rh_pct")
+            ntc_raw = z.get("ntc_c")
+            self.temp = float(temp_raw) if temp_raw is not None else self.temp
+            self.rh = float(rh_raw) if rh_raw is not None else self.rh
+            self.ntc_c = float(ntc_raw) if isinstance(ntc_raw, (int, float)) else None
+            self.fan = bool(z.get("fan", False))
+            self.phase = str(z.get("phase", "IDLE"))
+            self.fault = int(z.get("fault", 0))
+            self.fault_str = str(z.get("fault_str", "NONE"))
+            self.gd32_online = gd32_online
+
+            keep_optimistic = now < self._optimistic_until and self.fault == 0
+            if not keep_optimistic:
+                active = bool(z.get("active")) and gd32_online
+                self.target = float(z.get("target_c", 0.0)) if active else 0.0
+                self.power = 1.0 if (z.get("ptc") and gd32_online) else 0.0
+                self.remaining_s = int(z.get("remaining_s", 0)) if active else 0
+            self._last_success_time = now
 
     def _poll_loop(self):
         status_url = f"{self.url}/api/status"
-        while True:
+        cache_age = max(0.5, self.poll_interval * 0.5)
+        while not self._stop_event.is_set():
             if not self._poll_enabled.wait(timeout=1.0):
                 continue
+            if self._stop_event.is_set():
+                break
             try:
-                with urllib.request.urlopen(status_url, timeout=3.0) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                    z = data["zones"][self.zone]
-                    with self._lock:
-                        self.temp = float(z.get("temp_c", 0.0))
-                        self.rh = float(z.get("rh_pct", 0.0))
-                        active = bool(z.get("active"))
-                        self.target = float(z.get("target_c", 0.0)) if active else 0.0
-                        self.power = 1.0 if z.get("ptc") else 0.0
-                        self.remaining_s = int(z.get("remaining_s", 0)) if active else 0
-                        self._last_success_time = time.monotonic()
+                data = _fetch_shared_status(status_url, cache_age)
+                self._apply_status_payload(data)
             except Exception as exc:
                 logging.debug("http_dryer %s poll error: %s", self.short_name, exc)
-            time.sleep(self.poll_interval)
+            self._stop_event.wait(timeout=self.poll_interval)
 
-    def _post_async(self, path):
-        def worker():
+    def _cmd_loop(self):
+        """Serialize POST commands so rapid slider changes stay in order."""
+        while not self._stop_event.is_set():
+            path = self._cmd_queue.get()
+            if path is None:
+                break
             try:
                 req = urllib.request.Request(f"{self.url}{path}", method="POST")
-                with urllib.request.urlopen(req, timeout=4.0):
-                    pass
+                with urllib.request.urlopen(req, timeout=4.0) as resp:
+                    body = resp.read().decode("utf-8")
+                    if body:
+                        try:
+                            data = json.loads(body)
+                            with self._lock:
+                                self._optimistic_until = 0.0
+                            self._apply_status_payload(data)
+                        except ValueError:
+                            pass
             except Exception as exc:
                 logging.warning("http_dryer %s POST %s failed: %s", self.short_name, path, exc)
-        threading.Thread(target=worker, daemon=True).start()
+
+    def _post_async(self, path):
+        self._cmd_queue.put(path)
 
     def _apply_minutes(self, mins):
+        mins = max(0, min(1440, int(mins)))
         with self._lock:
             self.minutes = mins
             active_target = self.target
             if mins <= 0:
                 self.target = 0.0
+                self.power = 0.0
                 self.remaining_s = 0
-            elif active_target > 0.0:
+                self._optimistic_until = time.monotonic() + 3.0
+            elif active_target >= 1.0:
                 self.remaining_s = mins * 60
+                self._optimistic_until = time.monotonic() + 3.0
 
         if mins <= 0:
-            if active_target > 0.0:
+            if active_target >= 1.0:
                 self._post_async(f"/api/stop?zone={self.zone}")
-        elif active_target > 0.0:
+        elif active_target >= 1.0:
             self._post_async(
                 f"/api/set?zone={self.zone}&target={active_target:.1f}&minutes={mins}&fan=1"
             )
 
     def cmd_SET_PIN(self, gcmd):
         hours = gcmd.get_float("VALUE", minval=0.0, maxval=self.max_hours)
+        if not math.isfinite(hours):
+            raise gcmd.error("VALUE must be finite")
         mins = int(round(hours * 60.0))
         self._apply_minutes(mins)
 
@@ -175,19 +251,25 @@ class HttpDryerHeater:
 
     def set_temp(self, degrees):
         deg = float(degrees)
-        if deg <= 0.0:
+        if not math.isfinite(deg):
+            raise ValueError("Target temperature must be finite")
+        # Firmware treats targets < 1.0 C as STOP.
+        if deg < 1.0:
             with self._lock:
                 self.target = 0.0
+                self.power = 0.0
                 self.remaining_s = 0
+                self._optimistic_until = time.monotonic() + 3.0
             self._post_async(f"/api/stop?zone={self.zone}")
         else:
-            deg = max(self.min_temp, min(self.max_temp, deg))
+            deg = max(max(1.0, self.min_temp), min(self.max_temp, deg))
             with self._lock:
                 self.target = deg
                 if self.minutes <= 0:
                     self.minutes = self.default_minutes
                 mins = self.minutes
                 self.remaining_s = mins * 60
+                self._optimistic_until = time.monotonic() + 3.0
             self._post_async(
                 f"/api/set?zone={self.zone}&target={deg:.1f}&minutes={mins}&fan=1"
             )
@@ -207,6 +289,8 @@ class HttpDryerHeater:
                 if self._last_success_time is None
                 else max(0.0, now - self._last_success_time)
             )
+            gd32_online = getattr(self, "gd32_online", True)
+            http_fresh = age is not None and age <= max(5.0, self.poll_interval * 3)
             return {
                 "temperature": round(self.temp, 2),
                 "target": round(self.target, 2),
@@ -214,7 +298,12 @@ class HttpDryerHeater:
                 "humidity": round(self.rh, 1),
                 "minutes": self.minutes,
                 "remaining_s": self.remaining_s,
-                "online": age is not None and age <= max(5.0, self.poll_interval * 3),
+                "fan": bool(getattr(self, "fan", False)),
+                "ntc_c": getattr(self, "ntc_c", None),
+                "phase": getattr(self, "phase", "IDLE"),
+                "fault": int(getattr(self, "fault", 0)),
+                "fault_str": getattr(self, "fault_str", "NONE"),
+                "online": http_fresh and gd32_online,
                 "status_age_s": None if age is None else round(age, 1),
             }
 

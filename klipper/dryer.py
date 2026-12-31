@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -29,6 +30,14 @@ class FilamentDryer:
             "Invalid dryer zone '{}'; expected L, R, or ALL.".format(zone)
         )
 
+    def _finite_float(self, name: str, value: float) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            raise self.server.error(
+                "Invalid dryer {}: value must be finite.".format(name)
+            )
+        return number
+
     async def _post(self, path: str) -> None:
         http_client: HttpClient = self.server.lookup_component("http_client")
         full_url = f"{self.url}{path}"
@@ -50,14 +59,23 @@ class FilamentDryer:
         target: float = 60.0,
         minutes: int = 240,
         fan: int = 1,
+        rh_finish: int = 0,
+        rh_target: float = 20.0,
     ) -> None:
         zone_query = self._zone_query(zone)
         z_param = "&" + zone_query if zone_query else ""
-        t = max(30.0, min(90.0, float(target)))
+        t_val = self._finite_float("target", target)
+        t = max(30.0, min(90.0, t_val))
         m = max(1, min(1440, int(minutes)))
         f = 1 if int(fan) != 0 else 0
+        rh_en = 1 if int(rh_finish) != 0 else 0
+        rh_val = self._finite_float("rh_target", rh_target)
+        rh_t = max(5.0, min(60.0, rh_val))
 
-        await self._post(f"/api/set?target={t:.1f}&minutes={m}&fan={f}{z_param}")
+        extra = f"&rh_finish=1&rh_target={rh_t:.1f}" if rh_en else ""
+        await self._post(
+            f"/api/set?target={t:.1f}&minutes={m}&fan={f}{extra}{z_param}"
+        )
 
     async def dryer_stop(self, zone: str = "ALL") -> None:
         zone_query = self._zone_query(zone)
@@ -75,8 +93,8 @@ class FilamentDryer:
         zone_query = self._zone_query(zone)
         z_param = "&" + zone_query if zone_query else ""
         enabled = 1 if int(enable) != 0 else 0
-        humidity = max(15.0, min(60.0, float(rh)))
-        temperature = max(35.0, min(90.0, float(target)))
+        humidity = max(15.0, min(60.0, self._finite_float("rh", rh)))
+        temperature = max(35.0, min(90.0, self._finite_float("target", target)))
         max_minutes = max(15, min(720, int(minutes)))
         await self._post(
             "/api/auto?enable={}&rh={:.1f}&target={:.1f}&minutes={}{}".format(
