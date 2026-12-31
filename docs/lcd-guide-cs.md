@@ -54,6 +54,6 @@ Následující snímky ukazují konkrétní sestavení ESP32-C3 a řídicí desk
 
 *Detail modulu ESP32-C3 po připojení vodičů.*
 
-![ESP32-C3 připojené vedle řídicí desky sušičky.](./images/esp32-connected-controller.png)
+![Místo připojení modulu ESP32-C3 k řídicí desce, označené červeným vodičem.](./images/esp32-connected-controller.png)
 
-*Příklad sestavy s ESP32-C3 vedle původní řídicí desky.*
+*Červený vodič na fotografii ukazuje propojení ESP32-C3 s řídicí deskou. Barva vodiče je pouze identifikační pro tento konkrétní snímek; zapojení pinů vždy ověř podle tabulky Wiring a své revize desky.*
