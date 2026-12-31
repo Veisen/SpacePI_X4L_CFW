@@ -151,6 +151,8 @@ The CLI requires Python 3.8+ and the standard library. It does not install its e
 - ESP32: PlatformIO and `tool-esptoolpy` (`python -m platformio pkg install -g -t platformio/tool-esptoolpy`)
 - GD32: OpenOCD (`python -m platformio pkg install -g -t platformio/tool-openocd`)
 
+For GD32 operations, the Python CLI automatically finds the OpenOCD Tcl scripts. If they are missing, it downloads and caches the scripts for the exact OpenOCD source revision on first use. This requires an internet connection; no manual `OPENOCD_SCRIPTS` setup is normally needed.
+
 `--dry-run` previews the operation and does not program the device. Private repository downloads require `gh auth login` or `GH_TOKEN` / `GITHUB_TOKEN` with repository read access.
 
 Windows PowerShell alternatives are available:

@@ -14,9 +14,10 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from contextlib import contextmanager
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Generator, Optional, Sequence, Tuple
 
 
@@ -206,6 +207,109 @@ def platformio_core_dirs() -> Sequence[Path]:
     return unique
 
 
+def openocd_scripts_cache_dir() -> Path:
+    base = (
+        os.environ.get("LOCALAPPDATA")
+        or os.environ.get("XDG_CACHE_HOME")
+        or str(Path.home() / ".cache")
+    )
+    return Path(base) / "SpacePI_X4L" / "openocd"
+
+
+def has_openocd_scripts(scripts: Path) -> bool:
+    return all(
+        (scripts / config).is_file()
+        for config in ("interface/stlink-hla.cfg", "target/stm32f1x.cfg")
+    )
+
+
+def download_openocd_scripts(executable: str) -> Path:
+    try:
+        version = subprocess.run(
+            [executable, "--version"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ToolError("Could not determine the OpenOCD source revision.") from error
+    version_output = version.stdout + version.stderr
+    revision_match = re.search(
+        r"-g([0-9a-f]{7,40})(?:-dirty)?\b", version_output, re.IGNORECASE
+    )
+    if version.returncode != 0 or not revision_match:
+        raise ToolError(
+            "OpenOCD scripts are missing and this OpenOCD build does not report "
+            "its source revision. Install OpenOCD with its scripts, or set "
+            "OPENOCD_SCRIPTS to the complete scripts directory."
+        )
+
+    revision = revision_match.group(1).lower()
+    cache_root = openocd_scripts_cache_dir()
+    cached_scripts = cache_root / revision / "tcl"
+    if has_openocd_scripts(cached_scripts):
+        return cached_scripts
+
+    print("Downloading matching OpenOCD scripts for revision {}.".format(revision))
+    archive_url = (
+        "https://github.com/openocd-org/openocd/archive/{}.zip".format(revision)
+    )
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="spacepi-openocd-scripts-", dir=str(cache_root)
+    ) as temp_name:
+        temp_dir = Path(temp_name)
+        archive_path = temp_dir / "openocd.zip"
+        staging_scripts = temp_dir / "tcl"
+        try:
+            with urllib.request.urlopen(archive_url, timeout=60) as response:
+                with archive_path.open("wb") as output:
+                    shutil.copyfileobj(response, output)
+        except (OSError, urllib.error.URLError) as error:
+            raise ToolError(
+                "Could not download OpenOCD scripts for revision {}. Check the "
+                "internet connection and try again.".format(revision)
+            ) from error
+
+        try:
+            with zipfile.ZipFile(str(archive_path)) as archive:
+                for member in archive.infolist():
+                    parts = PurePosixPath(member.filename).parts
+                    if len(parts) < 3 or parts[1] != "tcl":
+                        continue
+                    relative_parts = parts[2:]
+                    if any(
+                        part in ("", ".", "..") or "\\" in part or ":" in part
+                        for part in relative_parts
+                    ):
+                        raise ToolError("OpenOCD source archive has an unsafe path.")
+                    target = staging_scripts.joinpath(*relative_parts)
+                    if member.is_dir():
+                        target.mkdir(parents=True, exist_ok=True)
+                        continue
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(member) as source, target.open("wb") as output:
+                        shutil.copyfileobj(source, output)
+        except (OSError, zipfile.BadZipFile) as error:
+            raise ToolError("Downloaded OpenOCD source archive is invalid.") from error
+
+        if not has_openocd_scripts(staging_scripts):
+            raise ToolError(
+                "OpenOCD source revision {} does not include the required "
+                "ST-Link HLA and STM32F1 scripts.".format(revision)
+            )
+
+        cached_scripts.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copytree(staging_scripts, cached_scripts, dirs_exist_ok=True)
+        except OSError as error:
+            raise ToolError("Could not cache the downloaded OpenOCD scripts.") from error
+
+    print("Installed matching OpenOCD scripts in {}.".format(cached_scripts))
+    return cached_scripts
+
+
 def find_openocd(explicit_path: Optional[str]) -> Tuple[str, Optional[Path]]:
     configured = explicit_path or os.environ.get("OPENOCD")
     executable = None
@@ -220,6 +324,15 @@ def find_openocd(explicit_path: Optional[str]) -> Tuple[str, Optional[Path]]:
 
     scripts_value = os.environ.get("OPENOCD_SCRIPTS")
     scripts = Path(scripts_value).expanduser() if scripts_value else None
+    if scripts:
+        if not scripts.is_dir():
+            raise ToolError("OpenOCD scripts directory does not exist: {}".format(scripts))
+        if not has_openocd_scripts(scripts):
+            raise ToolError(
+                "OPENOCD_SCRIPTS must contain interface/stlink-hla.cfg and "
+                "target/stm32f1x.cfg: {}".format(scripts)
+            )
+
     if executable is None:
         for core_dir in platformio_core_dirs():
             package_dirs = core_dir / "packages"
@@ -228,7 +341,7 @@ def find_openocd(explicit_path: Optional[str]) -> Tuple[str, Optional[Path]]:
                 executable = str(candidates[0])
                 package_root = candidates[0].parent.parent
                 candidate_scripts = package_root / "openocd" / "scripts"
-                if not scripts and candidate_scripts.is_dir():
+                if not scripts and has_openocd_scripts(candidate_scripts):
                     scripts = candidate_scripts
                 break
 
@@ -246,10 +359,13 @@ def find_openocd(explicit_path: Optional[str]) -> Tuple[str, Optional[Path]]:
             executable_dir / "scripts",
             executable_dir.parent / "share" / "openocd" / "scripts",
         )
-        scripts = next((path for path in script_candidates if path.is_dir()), None)
+        scripts = next(
+            (path for path in script_candidates if has_openocd_scripts(path)),
+            None,
+        )
 
-    if scripts and not scripts.is_dir():
-        raise ToolError("OpenOCD scripts directory does not exist: {}".format(scripts))
+    if not scripts:
+        scripts = download_openocd_scripts(executable)
     return executable, scripts
 
 
@@ -389,6 +505,24 @@ def openocd_word(output: str, address: int) -> Optional[int]:
     return int(match.group(1), 16)
 
 
+def missing_openocd_config(output: str) -> Optional[str]:
+    for config in ("interface/stlink-hla.cfg", "target/stm32f1x.cfg"):
+        if "can't find {}".format(config) in output.lower():
+            return config
+    return None
+
+
+def raise_for_missing_openocd_config(result: subprocess.CompletedProcess) -> None:
+    missing_config = missing_openocd_config(result.stdout + result.stderr)
+    if missing_config:
+        print_process_output(result)
+        raise ToolError(
+            "OpenOCD could not find {}. Set OPENOCD_SCRIPTS to the OpenOCD "
+            "scripts directory containing the interface and target folders."
+            .format(missing_config)
+        )
+
+
 def gd32_info(
     executable: str, scripts: Optional[Path]
 ) -> Tuple[int, int, int, bool]:
@@ -398,14 +532,17 @@ def gd32_info(
         "mdw 0x4002201C",
     ]
     result = run_openocd(executable, scripts, commands)
+    raise_for_missing_openocd_config(result)
+    output = result.stdout + result.stderr
     under_reset = False
-    id_code = openocd_word(result.stdout + result.stderr, 0xE0042000)
+    id_code = openocd_word(output, 0xE0042000)
     if id_code is None:
         print("SWD connection without reset failed; retrying under reset.")
         result = run_openocd(executable, scripts, commands, under_reset=True)
         under_reset = True
-        id_code = openocd_word(result.stdout + result.stderr, 0xE0042000)
-    output = result.stdout + result.stderr
+        raise_for_missing_openocd_config(result)
+        output = result.stdout + result.stderr
+        id_code = openocd_word(output, 0xE0042000)
     if result.returncode != 0 or id_code is None:
         print_process_output(result)
         raise ToolError("Could not read the GD32 IDCODE. Check SWD wiring and power.")

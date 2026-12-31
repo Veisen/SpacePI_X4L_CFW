@@ -3,8 +3,10 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import contextmanager
+import zipfile
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import call, patch
 from urllib.error import HTTPError
 
@@ -159,6 +161,81 @@ class DownloadReleaseAssetsTests(unittest.TestCase):
                     None,
                     "application/vnd.github+json",
                 )
+
+
+class OpenOcdDiagnosticsTests(unittest.TestCase):
+    def test_missing_openocd_config_does_not_retry_or_report_idcode_failure(self):
+        result = SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="Error: Can't find interface/stlink-hla.cfg",
+        )
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            with patch.object(
+                flash, "run_openocd", return_value=result
+            ) as run_openocd:
+                with self.assertRaisesRegex(
+                    flash.ToolError, r"OPENOCD_SCRIPTS.*interface and target"
+                ):
+                    flash.gd32_info("openocd", None)
+
+        run_openocd.assert_called_once()
+
+    def test_missing_openocd_scripts_are_downloaded_and_cached_by_revision(self):
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(archive_buffer, "w") as archive:
+            archive.writestr(
+                "openocd-e5888bda3/tcl/interface/stlink-hla.cfg", "interface"
+            )
+            archive.writestr(
+                "openocd-e5888bda3/tcl/target/stm32f1x.cfg", "target"
+            )
+        archive_data = archive_buffer.getvalue()
+        version = SimpleNamespace(
+            returncode=0,
+            stdout=(
+                "xPack Open On-Chip Debugger "
+                "0.12.0+dev-02228-ge5888bda3-dirty"
+            ),
+            stderr="",
+        )
+
+        def fake_urlopen(url, timeout):
+            self.assertEqual(
+                url, "https://github.com/openocd-org/openocd/archive/e5888bda3.zip"
+            )
+            self.assertEqual(timeout, 60)
+            return io.BytesIO(archive_data)
+
+        with tempfile.TemporaryDirectory() as temp_name:
+            root = Path(temp_name)
+            executable = root / "bin" / "openocd.exe"
+            cache = root / "cache"
+            with patch.object(flash.shutil, "which", return_value=str(executable)):
+                with patch.object(
+                    flash, "openocd_scripts_cache_dir", return_value=cache
+                ):
+                    with patch.object(
+                        flash.subprocess, "run", return_value=version
+                    ):
+                        with patch.object(
+                            flash.urllib.request,
+                            "urlopen",
+                            side_effect=fake_urlopen,
+                        ) as urlopen:
+                            first = flash.find_openocd(None)
+                            second = flash.find_openocd(None)
+
+            self.assertEqual(first, second)
+            self.assertEqual(first[0], str(executable))
+            scripts = first[1]
+            if scripts is None:
+                self.fail("OpenOCD scripts were not resolved.")
+            self.assertTrue(
+                (scripts / "interface" / "stlink-hla.cfg").is_file()
+            )
+            self.assertTrue((scripts / "target" / "stm32f1x.cfg").is_file())
+            urlopen.assert_called_once()
 
 
 if __name__ == "__main__":
