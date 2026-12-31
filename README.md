@@ -113,6 +113,10 @@ When MQTT is configured, status is published to `<mqtt_base>/status`. Commands u
 | `GND` | `GND` | Common ground |
 | LCD connector `J12`, pin 3 | `5V` | ESP32 power; verify the voltage on your board revision |
 
+![Example showing where the ESP32-C3 module connects to the dryer controller; the red lead only marks the connection in this photo.](./docs/images/esp32-connected-controller.png)
+
+*The photo shows the physical ESP32 connection point. Wire color is only an identifier in this image, not a pinout; follow the table above and verify your board revision.*
+
 On the documented `Dryer_Pro_V14` board, J12 pin 3 supplies 5 V through an AMS1117 regulator from 12 V. Monitor the regulator and 5 V rail; use a 12 V-to-5 V buck converter if the regulator overheats or the rail sags.
 
 ### ST-Link to GD32 (SWD)

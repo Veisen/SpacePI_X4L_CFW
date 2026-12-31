@@ -54,6 +54,4 @@ Následující snímky ukazují konkrétní sestavení ESP32-C3 a řídicí desk
 
 *Detail modulu ESP32-C3 po připojení vodičů.*
 
-![Místo připojení modulu ESP32-C3 k řídicí desce, označené červeným vodičem.](./images/esp32-connected-controller.png)
-
-*Červený vodič na fotografii ukazuje propojení ESP32-C3 s řídicí deskou. Barva vodiče je pouze identifikační pro tento konkrétní snímek; zapojení pinů vždy ověř podle tabulky Wiring a své revize desky.*
+Fotografie místa, kam se ESP32 připojuje k řídicí desce, je přesunutá do části [Wiring v README](../README.md#wiring). Červený vodič v ní označuje propojení pouze na tomto snímku; pinout ověř podle tabulky a své revize desky.
