@@ -7,16 +7,21 @@
 #include <ArduinoOTA.h>
 #include <PubSubClient.h>
 #include <Update.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <esp_wifi.h>
 #include <math.h>
 #include "localization.h"
 
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.4.7";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.8";
 static bool        g_mcu_ver_checked = false;
 static bool        g_mcu_flashing    = false;
 static bool        g_hitemp_synced   = false;
+static bool        g_standby         = false;
+static bool        g_standby_synced  = false;
 static bool        g_lcd_language_synced = false;
 static bool        g_lcd_unit_synced = false;
 static uint32_t    g_last_ver_ms     = 0;
@@ -41,6 +46,11 @@ static constexpr uint32_t WIFI_CONNECT_MS    = 15000;
 static constexpr uint32_t MQTT_PUB_MS        = 5000;
 static constexpr uint32_t TTL_REFRESH_STEP_S = 30;
 static constexpr uint32_t GD32_LEASE_TTL_S   = 120;
+static const char        *UPDATE_REPO_API    = "https://api.github.com/repos/Veisen/SpacePI_X4L_CFW/releases/latest";
+static const char        *UPDATE_RELEASES_URL = "https://github.com/Veisen/SpacePI_X4L_CFW/releases/latest";
+static const char        *UPDATE_ASSET_NAME  = "spacepi_x4l_esp32_ota.bin";
+static constexpr uint32_t UPDATE_CHECK_INITIAL_MS  = 30000u;
+static constexpr uint32_t UPDATE_CHECK_INTERVAL_MS = 12u * 3600u * 1000u;
 static constexpr float    RH_FINISH_DEFAULT_PCT = 20.0f;
 static constexpr float    RH_FINISH_MIN_PCT     = 5.0f;
 static constexpr float    RH_FINISH_MAX_PCT     = 60.0f;
@@ -158,6 +168,19 @@ static uint32_t g_last_mqtt_ms = 0;
 static uint32_t g_last_pub_ms  = 0;
 static bool     g_pub_dirty    = false;
 static bool     g_presets_dirty = true;
+
+struct UpdateInfo {
+    bool     checked     = false;
+    bool     available   = false;
+    String   latest_ver;
+    String   release_url;
+    String   asset_url;
+    String   error;
+    uint32_t last_check_ms = 0;
+    bool     scheduled   = false;
+};
+
+static UpdateInfo g_update;
 
 static char   g_rx_line[256];
 static size_t g_rx_pos = 0;
@@ -691,6 +714,33 @@ static void gd32_sync_hitemp() {
     g_hitemp_synced = true;
 }
 
+static void apply_standby_mode(bool en, bool notify_gd32 = true) {
+    bool changed = (g_standby != en);
+    g_standby = en;
+    if (en) {
+        for (uint8_t ch = 0u; ch < 2u; ch++) {
+            g_plan[ch].active = false;
+            g_plan[ch].target_c = 0.0f;
+            g_plan[ch].remaining_s = 0u;
+            g_plan[ch].start_grace_until_ms = 0u;
+            g_plan[ch].gd32_managed = false;
+            g_auto[ch].running = false;
+        }
+        setCpuFrequencyMhz(80);
+        esp_wifi_set_ps(WIFI_PS_MAX_MODEM);
+    } else {
+        setCpuFrequencyMhz(160);
+        esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    }
+    if (notify_gd32) {
+        gd32_send(en ? "STANDBY 1" : "STANDBY 0");
+        g_standby_synced = true;
+    } else if (changed) {
+        g_standby_synced = true;
+    }
+    g_pub_dirty = true;
+}
+
 static void gd32_push_zone(uint8_t ch, float target_c, uint32_t ttl_s, bool fan_on) {
     char cmd[64];
     snprintf(cmd, sizeof(cmd), "SETZ %u %.1f %lu %u",
@@ -765,6 +815,9 @@ static void start_zone(uint8_t ch, float target_c, uint32_t duration_s, bool fan
         return;
     }
 
+    if (g_standby) {
+        apply_standby_mode(false, false);
+    }
     g_plan[ch].active       = true;
     g_plan[ch].target_c     = target_c;
     g_plan[ch].fan_on       = fan_on;
@@ -851,7 +904,8 @@ static size_t build_status_json(char *buf, size_t len) {
     return (size_t)snprintf(
         buf, len,
         "{"
-        "\"online\":%s,\"link_ok\":%s,\"ap_mode\":%s,\"hi_temp\":%s,\"max_t\":%.0f,\"wifi_rssi\":%d,\"uptime_s\":%lu,\"language\":\"%s\",\"unit\":\"%s\","
+        "\"online\":%s,\"link_ok\":%s,\"ap_mode\":%s,\"standby\":%s,\"hi_temp\":%s,\"max_t\":%.0f,\"wifi_rssi\":%d,\"uptime_s\":%lu,\"language\":\"%s\",\"unit\":\"%s\","
+        "\"fw_ver\":\"%s\",\"update_avail\":%s,\"latest_ver\":\"%s\","
         "\"zones\":["
         "{\"id\":0,\"name\":\"L\",\"active\":%s,\"temp_c\":%.1f,\"rh_pct\":%.1f,\"target_c\":%.1f,"
         "\"remaining_s\":%lu,\"gd32_ttl_s\":%lu,\"ptc\":%s,\"fan\":%s,\"fault\":%u,\"fault_str\":\"%s\",\"ntc_c\":%s,"
@@ -865,9 +919,11 @@ static size_t build_status_json(char *buf, size_t len) {
         "\"auto\":%s,\"auto_rh\":%.0f,\"auto_t\":%.0f}"
         "]}",
         online ? "true" : "false", g_link_ok ? "true" : "false",
-        g_ap_active ? "true" : "false", g_cfg.hi_temp ? "true" : "false", max_target_c(),
+        g_ap_active ? "true" : "false", g_standby ? "true" : "false", g_cfg.hi_temp ? "true" : "false", max_target_c(),
         rssi, (unsigned long)(now / 1000u), g_cfg.language.c_str(),
         g_cfg.fahrenheit ? "F" : "C",
+        EXPECTED_MCU_VER, g_update.available ? "true" : "false",
+        g_update.latest_ver.c_str(),
         g_plan[0].active ? "true" : "false", g_z[0].temp_c, g_z[0].rh_pct, g_z[0].target_c,
         (unsigned long)g_plan[0].remaining_s, (unsigned long)g_z[0].ttl_s,
         g_z[0].ptc_on ? "true" : "false", g_z[0].fan_on ? "true" : "false",
@@ -957,6 +1013,10 @@ static void handle_gd32_line(const char *line, uint32_t now_ms) {
 
     if (strncmp(line, "BTN ", 4) == 0) {
         g_last_rx_ms = now_ms;
+        if (strcmp(line, "BTN WAKE") == 0) {
+            apply_standby_mode(false, false);
+            return;
+        }
         handle_gd32_btn(line);
         return;
     }
@@ -1059,6 +1119,13 @@ static void handle_gd32_line(const char *line, uint32_t now_ms) {
                 }
             }
             g_link_ok    = (lnk != 0);
+            const char *stb = strstr(line, "STB=");
+            if (stb != nullptr) {
+                bool mcu_standby = (stb[4] == '1');
+                if (g_standby_synced && mcu_standby != g_standby) {
+                    apply_standby_mode(mcu_standby, false);
+                }
+            }
             g_last_rx_ms = now_ms;
             g_has_stat   = true;
             if (!was_online || !g_hitemp_synced) {
@@ -1142,6 +1209,7 @@ static bool flash_embedded_mcu_fw() {
     Serial.println("[MCU-OTA] Done, MCU rebooting");
     g_mcu_flashing        = false;
     g_hitemp_synced       = false;
+    g_standby_synced      = false;
     g_sensor_cal_synced   = false;
     g_preset_synced       = false;
     g_preset_sync_idx     = 0u;
@@ -1180,6 +1248,12 @@ static void mqtt_on_message(char *topic, byte *payload, unsigned int length) {
     String base = g_cfg.mqtt_base;
     if (strcmp(topic, (base + "/stop").c_str()) == 0) {
         stop_all();
+        return;
+    }
+    if (strcmp(topic, (base + "/standby/set").c_str()) == 0) {
+        bool en = (strcasecmp(msg, "1") == 0 || strcasecmp(msg, "ON") == 0 ||
+                   strcasecmp(msg, "TRUE") == 0 || strcasecmp(msg, "STANDBY") == 0);
+        apply_standby_mode(en, true);
         return;
     }
 
@@ -1278,6 +1352,7 @@ static void mqtt_tick(uint32_t now_ms) {
                 mqtt.subscribe(topic.c_str());
             }
             mqtt.subscribe((g_cfg.mqtt_base + "/stop").c_str());
+            mqtt.subscribe((g_cfg.mqtt_base + "/standby/set").c_str());
             g_pub_dirty = true;
             g_presets_dirty = true;
         }
@@ -1286,10 +1361,10 @@ static void mqtt_tick(uint32_t now_ms) {
 
     mqtt.loop();
 
-    if (g_pub_dirty || (now_ms - g_last_pub_ms) >= MQTT_PUB_MS) {
+        if (g_pub_dirty || (now_ms - g_last_pub_ms) >= MQTT_PUB_MS) {
         g_last_pub_ms = now_ms;
         g_pub_dirty   = false;
-        char body[1280];
+        char body[1536];
         build_status_json(body, sizeof(body));
         String topic = g_cfg.mqtt_base + "/status";
         mqtt.publish(topic.c_str(), body, true);
@@ -1316,8 +1391,142 @@ static String html_escape(const String &s) {
     return o;
 }
 
+static bool parse_fw_version(const char *s, int *maj, int *min, int *pat) {
+    if (!s) return false;
+    while (*s && (*s < '0' || *s > '9')) s++;
+    if (!*s) return false;
+    *maj = *min = *pat = 0;
+    int parts = sscanf(s, "%d.%d.%d", maj, min, pat);
+    return parts >= 2;
+}
+
+static bool is_newer_version(const char *current_v, const char *latest_v) {
+    int cm = 0, cn = 0, cp = 0;
+    int lm = 0, ln = 0, lp = 0;
+    if (!parse_fw_version(current_v, &cm, &cn, &cp) ||
+        !parse_fw_version(latest_v, &lm, &ln, &lp)) {
+        return false;
+    }
+    if (lm != cm) return lm > cm;
+    if (ln != cn) return ln > cn;
+    return lp > cp;
+}
+
+static String extract_json_string(const String &json, const char *key, size_t from_pos = 0u) {
+    String needle = String("\"") + key + "\"";
+    int pos = json.indexOf(needle, (int)from_pos);
+    if (pos < 0) return "";
+    pos = json.indexOf(':', pos + needle.length());
+    if (pos < 0) return "";
+    pos++;
+    while (pos < (int)json.length() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' || json[pos] == '\n')) pos++;
+    if (pos >= (int)json.length() || json[pos] != '"') return "";
+    pos++;
+    String out;
+    while (pos < (int)json.length() && json[pos] != '"') {
+        if (json[pos] == '\\' && (pos + 1) < (int)json.length()) pos++;
+        out += json[pos++];
+    }
+    return out;
+}
+
+static String json_escape(const String &s) {
+    String o = s;
+    o.replace("\\", "\\\\");
+    o.replace("\"", "\\\"");
+    o.replace("\r", "");
+    o.replace("\n", "");
+    return o;
+}
+
+static bool check_github_update() {
+    g_update.last_check_ms = millis();
+    g_update.scheduled = true;
+    if (WiFi.status() != WL_CONNECTED) {
+        g_update.error = "wifi_required";
+        return false;
+    }
+    if (g_mcu_flashing) {
+        g_update.error = "busy";
+        return false;
+    }
+
+    WiFiClientSecure client;
+    client.setInsecure();
+    HTTPClient http;
+    http.setTimeout(6000);
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+
+    if (!http.begin(client, UPDATE_REPO_API)) {
+        g_update.checked = true;
+        g_update.error = "http_begin";
+        return false;
+    }
+    http.addHeader("User-Agent", "SpacePI-X4L-OTA-Check");
+    http.addHeader("Accept", "application/vnd.github+json");
+
+    int code = http.GET();
+    if (code != HTTP_CODE_OK) {
+        g_update.checked = true;
+        g_update.available = false;
+        g_update.error = String("http_") + String(code);
+        http.end();
+        client.stop();
+        return false;
+    }
+
+    String payload = http.getString();
+    http.end();
+    client.stop();
+
+    String tag = extract_json_string(payload, "tag_name");
+    String html_url = extract_json_string(payload, "html_url");
+    String asset_url;
+    int asset_pos = payload.indexOf(UPDATE_ASSET_NAME);
+    if (asset_pos >= 0) {
+        asset_url = extract_json_string(payload, "browser_download_url", (size_t)asset_pos);
+    }
+
+    if (tag.length() == 0) {
+        g_update.checked = true;
+        g_update.available = false;
+        g_update.error = "parse_error";
+        return false;
+    }
+    if (!html_url.startsWith("https://")) html_url = UPDATE_RELEASES_URL;
+    if (!asset_url.startsWith("https://")) asset_url = "";
+
+    g_update.checked = true;
+    g_update.latest_ver = tag;
+    g_update.release_url = html_url;
+    g_update.asset_url = asset_url;
+    g_update.available = is_newer_version(EXPECTED_MCU_VER, tag.c_str());
+    g_update.error = "";
+    Serial.printf("[UPDATE] Current=%s Latest=%s Available=%s\n",
+                  EXPECTED_MCU_VER, tag.c_str(), g_update.available ? "YES" : "NO");
+    return true;
+}
+
+static void send_update_info_json() {
+    String body = "{";
+    body += "\"fw_ver\":\"" + json_escape(EXPECTED_MCU_VER) + "\",";
+    body += "\"checked\":" + String(g_update.checked ? "true" : "false") + ",";
+    body += "\"update_avail\":" + String(g_update.available ? "true" : "false") + ",";
+    body += "\"latest_ver\":\"" + json_escape(g_update.latest_ver) + "\",";
+    body += "\"release_url\":\"" + json_escape(g_update.release_url.length() ? g_update.release_url : String(UPDATE_RELEASES_URL)) + "\",";
+    body += "\"asset_url\":\"" + json_escape(g_update.asset_url) + "\",";
+    body += "\"error\":\"" + json_escape(g_update.error) + "\"}";
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    server.send(200, "application/json", body);
+}
+
+static void handle_api_update_check() {
+    check_github_update();
+    send_update_info_json();
+}
+
 static void send_status_json() {
-    char body[1280];
+    char body[1536];
     build_status_json(body, sizeof(body));
     server.sendHeader("Access-Control-Allow-Origin", "*");
     server.send(200, "application/json", body);
@@ -1573,6 +1782,16 @@ static void set_auto_zone(uint8_t ch, bool en, float rh, float target, uint32_t 
     g_pub_dirty = true;
 }
 
+static void handle_api_standby() {
+    if (server.hasArg("enable")) {
+        bool en = (server.arg("enable").toInt() != 0);
+        apply_standby_mode(en, true);
+    } else if (server.method() == HTTP_POST) {
+        apply_standby_mode(!g_standby, true);
+    }
+    send_status_json();
+}
+
 static void handle_api_auto() {
     bool     en     = server.hasArg("enable")  ? (server.arg("enable").toInt() != 0)   : true;
     float    rh     = server.hasArg("rh")      ? server.arg("rh").toFloat()            : 25.0f;
@@ -1740,6 +1959,10 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
 *{box-sizing:border-box}
 body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);max-width:960px;margin:0 auto;padding:14px 12px 32px;line-height:1.4}
 .hdr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px 16px;margin-bottom:14px}
+.upd-banner{display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:rgba(240,136,62,.14);border:1px solid rgba(240,136,62,.45);border-radius:12px;padding:10px 14px;margin-bottom:14px;font-size:.9em}
+.upd-banner.show{display:flex}
+.upd-banner strong{color:#ffa657}
+.upd-banner a{background:var(--warn);color:#0d1117;text-decoration:none;font-weight:700;padding:6px 12px;border-radius:8px;font-size:.86em}
 .brand{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .brand strong{font-size:1.12em;letter-spacing:.2px}
 .tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.84em;color:var(--mut)}
@@ -1818,6 +2041,7 @@ details[open] summary{margin-bottom:8px;color:var(--tx)}
 <div class="hdr">
   <div class="brand">
     <strong data-i18n="appTitle">Filament Dryer</strong>
+    <span id="fwVer" class="pill">--</span>
     <span id="hiBadge" class="pill hi" data-i18n="highTemp">HIGH TEMP</span>
     <span id="lnk" class="pill">...</span>
     <span class="pill"><span data-i18n="wifi">Wi-Fi</span> <span id="rssi">--</span></span>
@@ -1832,7 +2056,18 @@ details[open] summary{margin-bottom:8px;color:var(--tx)}
     <select data-unit-select aria-label="Unit"><option value="C">°C</option><option value="F">°F</option></select>
     <a href="/setup" data-i18n="setup">Settings</a>
     <a href="/update" data-i18n="ota">Update</a>
+    <button id="stbBtn" class="sec sm" onclick="toggleStandby()" data-i18n="standby">Standby</button>
   </div>
+</div>
+
+<div id="stbBanner" class="upd-banner" style="background:rgba(88,166,255,.12);border-color:rgba(88,166,255,.4)">
+  <div data-i18n="standbyBanner">Standby active — LCD is off.</div>
+  <button class="sm" onclick="setStandby(0)" data-i18n="wakeUp">Wake up</button>
+</div>
+
+<div id="updBanner" class="upd-banner">
+  <div><strong data-i18n="updateAvailable">New firmware available</strong>: <span id="updText">--</span></div>
+  <a href="/update" data-i18n="openUpdate">Open update</a>
 </div>
 
 <div class="grid" id="zones"></div>
@@ -2091,6 +2326,11 @@ function setAuto(z){
   const en=$('auEn'+z).checked?1:0, rh=$('auRh'+z).value, t=temperatureToC(Number($('auT'+z).value));
   fetch(`/api/auto?zone=${z}&enable=${en}&rh=${rh}&target=${t}`,{method:'POST'}).then(upd);
 }
+let isStandby=false;
+function setStandby(en){
+  fetch(`/api/standby?enable=${en?1:0}`,{method:'POST'}).then(upd);
+}
+function toggleStandby(){setStandby(isStandby?0:1);}
 async function upd(){
   try{
     const [d,p]=await Promise.all([
@@ -2105,6 +2345,13 @@ async function upd(){
     $('lnk').textContent=d.online?tr('gd32Online'):tr('gd32Offline');
     $('lnk').className='pill '+(d.online?'ok':'err');
     $('rssi').textContent=d.ap_mode?'AP':(d.wifi_rssi+' dBm');
+    if(d.fw_ver) $('fwVer').textContent=d.fw_ver;
+    $('updBanner').className='upd-banner'+(d.update_avail?' show':'');
+    if(d.update_avail) $('updText').textContent=`${d.fw_ver||''} → ${d.latest_ver||''}`;
+    isStandby=!!d.standby;
+    $('stbBanner').className='upd-banner'+(isStandby?' show':'');
+    $('stbBtn').textContent=tr(isStandby?'wakeUp':'standby');
+    $('stbBtn').className=isStandby?'sm':'sec sm';
     $('hiBadge').style.display=d.hi_temp?'inline-flex':'none';
     d.zones.forEach((z,i)=>{
       $('inT'+i).min=temperatureFromC(30).toFixed(0);
@@ -2173,14 +2420,22 @@ void setup() {
             "<!doctype html><html lang='cs'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             "<title data-i18n='firmwareUpdate'>Firmware update</title>"
-            "<style>*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6edf3;max-width:460px;margin:0 auto;padding:18px 14px}"
+            "<style>*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6edf3;max-width:500px;margin:0 auto;padding:18px 14px}"
             ".top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}"
             ".top h1{font-size:1.15em;margin:0}.nav{display:flex;gap:10px;font-size:.88em}"
-            ".card{background:#161b22;border:1px solid #2a313c;border-radius:14px;padding:16px}"
-            ".row2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}"
+            ".card{background:#161b22;border:1px solid #2a313c;border-radius:14px;padding:16px;margin-bottom:12px}"
+            ".row2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}"
+            ".kv{display:flex;justify-content:space-between;align-items:center;padding:6px 0;font-size:.9em;border-bottom:1px solid #2a313c}"
+            ".kv:last-of-type{border-bottom:0}.mut{color:#8b949e}"
+            ".pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:.78em;font-weight:700;background:#0d1117;border:1px solid #30363d;color:#8b949e}"
+            ".pill.ok{color:#56d364;border-color:rgba(46,160,67,.4);background:rgba(46,160,67,.12)}"
+            ".pill.warn{color:#ffa657;border-color:rgba(240,136,62,.45);background:rgba(240,136,62,.14)}"
+            ".pill.err{color:#ff7b72;border-color:rgba(248,81,73,.45);background:rgba(248,81,73,.14)}"
             "label{display:block;font-size:.8em;color:#8b949e}select,input[type=file]{width:100%;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:8px 10px;margin-top:4px}"
-            "button{background:#238636;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:600;cursor:pointer;width:100%;margin-top:12px;font-size:.95em}"
-            "a{color:#58a6ff;text-decoration:none}</style></head><body>"
+            "button,.btn{display:block;text-align:center;background:#238636;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:600;cursor:pointer;width:100%;margin-top:10px;font-size:.93em;text-decoration:none}"
+            ".btn.sec,button.sec{background:#21262d;border:1px solid #30363d;color:#e6edf3}"
+            ".btn.warn{background:#f0883e;color:#0d1117}"
+            "a{color:#58a6ff;text-decoration:none}h2{font-size:.98em;margin:0 0 10px}</style></head><body>"
             "<div class='top'><h1 data-i18n='firmwareUpdate'>Firmware update</h1>"
             "<div class='nav'><a href='/' data-i18n='dashboard'>Dashboard</a><a href='/setup' data-i18n='setup'>Settings</a></div></div>"
             "<div class='card'><div class='row2'>"
@@ -2191,10 +2446,35 @@ void setup() {
             "<option value='fr'>Français</option><option value='es'>Español</option></select></label>"
             "<label><span data-i18n='temperatureUnit'>Temperature unit</span>"
             "<select data-unit-select><option value='C'>°C</option><option value='F'>°F</option></select></label></div>"
+            "<div class='kv'><span class='mut' data-i18n='currentVersion'>Current version</span><b id='curVer'>--</b></div>"
+            "<div class='kv'><span class='mut' data-i18n='latestVersion'>Latest version</span><b id='latVer'>--</b></div>"
+            "<div style='margin-top:10px'><span id='updState' class='pill'>--</span></div>"
+            "<div id='dlLinks' style='display:none'>"
+            "<a id='dlAsset' class='btn warn' target='_blank' rel='noopener' data-i18n='downloadOta'>Download OTA (.bin)</a>"
+            "<a id='dlRel' class='btn sec' target='_blank' rel='noopener' data-i18n='openRelease'>Open release</a></div>"
+            "<button id='chkBtn' class='sec' type='button' onclick='checkUpd()' data-i18n='checkUpdates'>Check for updates</button></div>"
+            "<div class='card'><h2 data-i18n='manualUploadTitle'>Upload firmware (.bin)</h2>"
             "<form method='POST' action='/update' enctype='multipart/form-data'>"
             "<input type='file' name='fw' accept='.bin' required>"
             "<button type='submit' data-i18n='upload'>Upload</button></form></div>"
-            "<script src='/lang.js'></script><script>initLanguage();</script></body></html>");
+            "<script src='/lang.js'></script><script>"
+            "function renderUpd(u){"
+            "document.getElementById('curVer').textContent=u.fw_ver||'--';"
+            "document.getElementById('latVer').textContent=u.latest_ver||'--';"
+            "const st=document.getElementById('updState'),dl=document.getElementById('dlLinks'),a=document.getElementById('dlAsset'),r=document.getElementById('dlRel');"
+            "if(u.error==='wifi_required'){st.textContent=tr('wifiRequired');st.className='pill err';dl.style.display='none';}"
+            "else if(u.error){st.textContent=tr('updateCheckFailed')+' ('+u.error+')';st.className='pill err';dl.style.display='none';}"
+            "else if(!u.checked){st.textContent=tr('notCheckedYet');st.className='pill';dl.style.display='none';}"
+            "else if(u.update_avail){st.textContent=tr('updateAvailable');st.className='pill warn';dl.style.display='block';"
+            "a.style.display=u.asset_url?'block':'none';if(u.asset_url)a.href=u.asset_url;"
+            "r.href=u.release_url||'#';}"
+            "else{st.textContent=tr('upToDate');st.className='pill ok';dl.style.display='none';}}"
+            "async function loadUpd(){try{const u=await(await fetch('/api/update_info')).json();renderUpd(u);}catch(e){}}"
+            "async function checkUpd(){const b=document.getElementById('chkBtn');b.disabled=true;b.textContent=tr('checkingUpdates');"
+            "try{const u=await(await fetch('/api/update_check',{method:'POST'})).json();renderUpd(u);}catch(e){}"
+            "b.disabled=false;b.textContent=tr('checkUpdates');}"
+            "window.onLanguageChanged=loadUpd;"
+            "initLanguage().then(loadUpd);</script></body></html>");
     });
 
     server.on("/update", HTTP_POST,
@@ -2238,6 +2518,8 @@ void setup() {
         server.send_P(200, "application/javascript", LANGUAGE_SCRIPT);
     });
     server.on("/api/scan", HTTP_GET, handle_api_scan);
+    server.on("/api/update_info", HTTP_GET, send_update_info_json);
+    server.on("/api/update_check", HTTP_POST, handle_api_update_check);
     server.on("/api/language", HTTP_ANY, handle_api_language);
     server.on("/api/unit", HTTP_ANY, handle_api_temperature_unit);
     server.on("/api/status", HTTP_GET, send_status_json);
@@ -2248,6 +2530,7 @@ void setup() {
     server.on("/api/preset_count", HTTP_ANY, handle_api_preset_count);
     server.on("/api/preset_delete", HTTP_ANY, handle_api_preset_delete);
     server.on("/api/stop", HTTP_ANY, handle_api_stop);
+    server.on("/api/standby", HTTP_ANY, handle_api_standby);
     server.on("/api/auto", HTTP_ANY, handle_api_auto);
     server.onNotFound([]() {
         if (g_ap_active && WiFi.status() != WL_CONNECTED) handle_setup_get();
@@ -2268,6 +2551,7 @@ void loop() {
     if (!g_mcu_flashing) {
         if (!gd32_is_online(now)) {
             g_hitemp_synced = false;
+            g_standby_synced = false;
             g_sensor_cal_synced = false;
             g_preset_synced = false;
             g_preset_sync_idx = 0u;
@@ -2276,6 +2560,10 @@ void loop() {
         } else if ((now - g_last_sync_ms) >= 50u) {
             if (!g_hitemp_synced) {
                 gd32_sync_hitemp();
+                g_last_sync_ms = now;
+            } else if (!g_standby_synced) {
+                gd32_send(g_standby ? "STANDBY 1" : "STANDBY 0");
+                g_standby_synced = true;
                 g_last_sync_ms = now;
             } else if (!g_sensor_cal_synced) {
                 sync_sensor_calibration();
@@ -2292,12 +2580,14 @@ void loop() {
             }
         }
 
-        if ((now - g_last_ping_ms) >= PING_INTERVAL_MS) {
+        uint32_t ping_iv = g_standby ? 3000u : PING_INTERVAL_MS;
+        uint32_t stat_iv = g_standby ? 3000u : STAT_INTERVAL_MS;
+        if ((now - g_last_ping_ms) >= ping_iv) {
             g_last_ping_ms = now;
             gd32_send("PING");
         }
 
-        if ((now - g_last_stat_ms) >= STAT_INTERVAL_MS) {
+        if ((now - g_last_stat_ms) >= stat_iv) {
             g_last_stat_ms = now;
             gd32_send("STAT");
         }
@@ -2354,6 +2644,14 @@ void loop() {
         }
         ArduinoOTA.handle();
         mqtt_tick(now);
+        if (!g_mcu_flashing && !g_plan[0].active && !g_plan[1].active) {
+            if (!g_update.scheduled) {
+                g_update.scheduled = true;
+                g_update.last_check_ms = now - UPDATE_CHECK_INTERVAL_MS + UPDATE_CHECK_INITIAL_MS;
+            } else if ((now - g_update.last_check_ms) >= UPDATE_CHECK_INTERVAL_MS) {
+                check_github_update();
+            }
+        }
     } else if (g_cfg.wifi_ssid.length() > 0) {
         if (g_sta_connecting && (now - g_sta_start_ms) >= WIFI_CONNECT_MS) {
             g_sta_connecting = false;

@@ -93,7 +93,7 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
         const dry_cycle_state_t *cr = &st->cycle[1];
         snprintf(out, sizeof(out),
                  "STAT L=%.1f,%.1f,%.1f,%lu,%u,%u,%u,%d R=%.1f,%.1f,%.1f,%lu,%u,%u,%u,%d LINK=%u "
-                 "C0=%u,%lu,%lu,%u,%.1f,%u,%lu,%lu C1=%u,%lu,%lu,%u,%.1f,%u,%lu,%lu\n",
+                 "C0=%u,%lu,%lu,%u,%.1f,%u,%lu,%lu C1=%u,%lu,%lu,%u,%.1f,%u,%lu,%lu STB=%u\n",
                  l->temp_c, l->rh_pct, l->target_c, (unsigned long)l->ttl_remaining_s,
                  l->ptc_active ? 1u : 0u, l->fan_on ? 1u : 0u, (unsigned int)l->fault, (int)l->ntc_decic,
                  r->temp_c, r->rh_pct, r->target_c, (unsigned long)r->ttl_remaining_s,
@@ -106,7 +106,8 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
                  (unsigned int)cr->phase, (unsigned long)cr->duration_s,
                  (unsigned long)cr->remaining_s, cr->rh_finish_enabled ? 1u : 0u,
                  cr->rh_target_pct, r->rh_valid ? 1u : 0u,
-                 (unsigned long)cr->rh_stable_s, (unsigned long)cr->rh_extension_remaining_s);
+                 (unsigned long)cr->rh_stable_s, (unsigned long)cr->rh_extension_remaining_s,
+                 st->standby ? 1u : 0u);
         uart0_send_line(out);
         return;
     }
@@ -151,6 +152,13 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
         bool en = (line[7] == '1');
         safety_set_high_temp(en);
         uart0_send_line(en ? "OK HITEMP 1\n" : "OK HITEMP 0\n");
+        return;
+    }
+
+    if (strncmp(line, "STANDBY ", 8) == 0) {
+        bool en = (line[8] == '1');
+        safety_set_standby(st, en);
+        uart0_send_line(en ? "OK STANDBY 1\n" : "OK STANDBY 0\n");
         return;
     }
 

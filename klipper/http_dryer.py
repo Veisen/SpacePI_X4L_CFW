@@ -75,6 +75,7 @@ class HttpDryerHeater:
         self.fault = 0
         self.fault_str = "NONE"
         self.gd32_online = False
+        self.standby = False
         self.remaining_s = 0
         self._lock = threading.Lock()
         self._poll_enabled = threading.Event()
@@ -159,6 +160,7 @@ class HttpDryerHeater:
             self.fault = int(z.get("fault", 0))
             self.fault_str = str(z.get("fault_str", "NONE"))
             self.gd32_online = gd32_online
+            self.standby = bool(data.get("standby", False))
 
             keep_optimistic = now < self._optimistic_until and self.fault == 0
             if not keep_optimistic:
@@ -304,6 +306,7 @@ class HttpDryerHeater:
                 "fault": int(getattr(self, "fault", 0)),
                 "fault_str": getattr(self, "fault_str", "NONE"),
                 "online": http_fresh and gd32_online,
+                "standby": bool(getattr(self, "standby", False)),
                 "status_age_s": None if age is None else round(age, 1),
             }
 

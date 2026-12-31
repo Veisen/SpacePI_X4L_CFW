@@ -30,7 +30,13 @@ const LANGUAGES={
     cancel:"Zrušit",deleteConfirm:"Smazat profil?",presetDeleteFailed:"Profil se nepodařilo smazat.",
     nameHint:"A–Z, 0–9 (max 6 znaků)",manualControl:"Ruční nastavení",advancedSettings:"Auto-Dry a kalibrace",
     rhTargetLabel:"Cílová vlhkost (RH)",durationLabel:"Doba sušení",rhFinishShort:"RH ≤",
-    heater:"Topení",lastOneHint:"Musí zůstat aspoň 1 profil",customTemp:"Teplota",temperatureLabel:"Teplota"
+    heater:"Topení",lastOneHint:"Musí zůstat aspoň 1 profil",customTemp:"Teplota",temperatureLabel:"Teplota",
+    updateAvailable:"Dostupná nová verze firmwaru",openUpdate:"Otevřít aktualizaci",checkUpdates:"Zkontrolovat aktualizace",
+    checkingUpdates:"Kontroluji…",upToDate:"Firmware je aktuální",updateCheckFailed:"Kontrola selhala",
+    currentVersion:"Aktuální verze",latestVersion:"Nejnovější verze",downloadOta:"Stáhnout OTA (.bin)",
+    openRelease:"Otevřít release",wifiRequired:"Pro kontrolu je potřeba Wi-Fi",notCheckedYet:"Ještě nezkontrolováno",
+    manualUploadTitle:"Nahrát firmware (.bin)",
+    standby:"Standby",wakeUp:"Probudit",standbyBanner:"Úsporný režim aktivní — LCD je zhasnuté. Spuštěním komory nebo tlačítkem Probudit obnovíš provoz."
   },
   en:{
     lang:"Language",temperatureUnit:"Temperature unit",dashboard:"Dashboard",setup:"Settings",setupTitle:"Wi-Fi & MQTT setup",
@@ -60,7 +66,13 @@ const LANGUAGES={
     cancel:"Cancel",deleteConfirm:"Delete profile?",presetDeleteFailed:"Could not delete profile.",
     nameHint:"A–Z, 0–9 (max 6 chars)",manualControl:"Manual control",advancedSettings:"Auto-Dry & calibration",
     rhTargetLabel:"Target humidity (RH)",durationLabel:"Duration",rhFinishShort:"RH ≤",
-    heater:"Heater",lastOneHint:"At least 1 profile required",customTemp:"Target",temperatureLabel:"Temperature"
+    heater:"Heater",lastOneHint:"At least 1 profile required",customTemp:"Target",temperatureLabel:"Temperature",
+    updateAvailable:"New firmware available",openUpdate:"Open update",checkUpdates:"Check for updates",
+    checkingUpdates:"Checking…",upToDate:"Firmware is up to date",updateCheckFailed:"Check failed",
+    currentVersion:"Current version",latestVersion:"Latest version",downloadOta:"Download OTA (.bin)",
+    openRelease:"Open release",wifiRequired:"Wi-Fi connection required",notCheckedYet:"Not checked yet",
+    manualUploadTitle:"Upload firmware (.bin)",
+    standby:"Standby",wakeUp:"Wake up",standbyBanner:"Standby active — LCD is off. Start a chamber or press Wake up to resume."
   },
   de:{
     lang:"Sprache",temperatureUnit:"Temperatureinheit",dashboard:"Übersicht",setup:"Einstellungen",setupTitle:"WLAN- und MQTT-Einrichtung",
@@ -90,7 +102,13 @@ const LANGUAGES={
     cancel:"Abbrechen",deleteConfirm:"Profil löschen?",presetDeleteFailed:"Profil konnte nicht gelöscht werden.",
     nameHint:"A–Z, 0–9 (max. 6 Zeichen)",manualControl:"Manuelle Steuerung",advancedSettings:"Auto-Dry & Kalibrierung",
     rhTargetLabel:"Ziel-Feuchte (RH)",durationLabel:"Dauer",rhFinishShort:"RH ≤",
-    heater:"Heizung",lastOneHint:"Mindestens 1 Profil erforderlich",customTemp:"Temperatur",temperatureLabel:"Temperatur"
+    heater:"Heizung",lastOneHint:"Mindestens 1 Profil erforderlich",customTemp:"Temperatur",temperatureLabel:"Temperatur",
+    updateAvailable:"Neue Firmware verfügbar",openUpdate:"Update öffnen",checkUpdates:"Nach Updates suchen",
+    checkingUpdates:"Prüfe…",upToDate:"Firmware ist aktuell",updateCheckFailed:"Prüfung fehlgeschlagen",
+    currentVersion:"Aktuelle Version",latestVersion:"Neueste Version",downloadOta:"OTA herunterladen (.bin)",
+    openRelease:"Release öffnen",wifiRequired:"WLAN-Verbindung erforderlich",notCheckedYet:"Noch nicht geprüft",
+    manualUploadTitle:"Firmware hochladen (.bin)",
+    standby:"Standby",wakeUp:"Aufwecken",standbyBanner:"Standby aktiv — LCD ist aus. Kammer starten oder Aufwecken drücken."
   },
   pl:{
     lang:"Język",temperatureUnit:"Jednostka temperatury",dashboard:"Panel",setup:"Ustawienia",setupTitle:"Konfiguracja Wi-Fi i MQTT",
@@ -120,7 +138,13 @@ const LANGUAGES={
     cancel:"Anuluj",deleteConfirm:"Usunąć profil?",presetDeleteFailed:"Nie udało się usunąć profilu.",
     nameHint:"A–Z, 0–9 (maks. 6 znaków)",manualControl:"Sterowanie ręczne",advancedSettings:"Auto-Dry i kalibracja",
     rhTargetLabel:"Docelowa wilgotność (RH)",durationLabel:"Czas",rhFinishShort:"RH ≤",
-    heater:"Grzałka",lastOneHint:"Wymagany co najmniej 1 profil",customTemp:"Temperatura",temperatureLabel:"Temperatura"
+    heater:"Grzałka",lastOneHint:"Wymagany co najmniej 1 profil",customTemp:"Temperatura",temperatureLabel:"Temperatura",
+    updateAvailable:"Dostępna nowa wersja firmware",openUpdate:"Otwórz aktualizację",checkUpdates:"Sprawdź aktualizacje",
+    checkingUpdates:"Sprawdzanie…",upToDate:"Firmware jest aktualne",updateCheckFailed:"Sprawdzanie nie powiodło się",
+    currentVersion:"Obecna wersja",latestVersion:"Najnowsza wersja",downloadOta:"Pobierz OTA (.bin)",
+    openRelease:"Otwórz wydanie",wifiRequired:"Wymagane połączenie Wi-Fi",notCheckedYet:"Jeszcze nie sprawdzono",
+    manualUploadTitle:"Prześlij firmware (.bin)",
+    standby:"Standby",wakeUp:"Wybudź",standbyBanner:"Tryb standby aktywny — LCD wyłączone. Uruchom komorę lub kliknij Wybudź."
   },
   sk:{
     lang:"Jazyk",temperatureUnit:"Jednotky teploty",dashboard:"Ovládanie",setup:"Nastavenia",setupTitle:"Nastavenie Wi-Fi a MQTT",
@@ -150,7 +174,13 @@ const LANGUAGES={
     cancel:"Zrušiť",deleteConfirm:"Zmazať profil?",presetDeleteFailed:"Profil sa nepodarilo zmazať.",
     nameHint:"A–Z, 0–9 (max. 6 znakov)",manualControl:"Ručné ovládanie",advancedSettings:"Auto-Dry a kalibrácia",
     rhTargetLabel:"Cieľová vlhkosť (RH)",durationLabel:"Doba sušenia",rhFinishShort:"RH ≤",
-    heater:"Kúrenie",lastOneHint:"Musí zostať aspoň 1 profil",customTemp:"Teplota",temperatureLabel:"Teplota"
+    heater:"Kúrenie",lastOneHint:"Musí zostať aspoň 1 profil",customTemp:"Teplota",temperatureLabel:"Teplota",
+    updateAvailable:"Dostupná nová verzia firmvéru",openUpdate:"Otvoriť aktualizáciu",checkUpdates:"Skontrolovať aktualizácie",
+    checkingUpdates:"Kontrolujem…",upToDate:"Firmvér je aktuálny",updateCheckFailed:"Kontrola zlyhala",
+    currentVersion:"Aktuálna verzia",latestVersion:"Najnovšia verzia",downloadOta:"Stiahnuť OTA (.bin)",
+    openRelease:"Otvoriť release",wifiRequired:"Na kontrolu je potrebné Wi-Fi",notCheckedYet:"Ešte nezkontrolované",
+    manualUploadTitle:"Nahrať firmvér (.bin)",
+    standby:"Standby",wakeUp:"Prebudiť",standbyBanner:"Úsporný režim aktívny — LCD je zhasnuté. Spustením komory alebo tlačidlom Prebudiť obnovíš prevádzku."
   },
   ru:{
     lang:"Язык",temperatureUnit:"Единицы температуры",dashboard:"Панель",setup:"Настройки",setupTitle:"Настройка Wi-Fi и MQTT",
@@ -180,7 +210,13 @@ const LANGUAGES={
     cancel:"Отмена",deleteConfirm:"Удалить профиль?",presetDeleteFailed:"Не удалось удалить профиль.",
     nameHint:"A–Z, 0–9 (макс. 6 симв.)",manualControl:"Ручное управление",advancedSettings:"Auto-Dry и калибровка",
     rhTargetLabel:"Целевая влажность (RH)",durationLabel:"Длительность",rhFinishShort:"RH ≤",
-    heater:"Нагрев",lastOneHint:"Нужен хотя бы 1 профиль",customTemp:"Темп.",temperatureLabel:"Температура"
+    heater:"Нагрев",lastOneHint:"Нужен хотя бы 1 профиль",customTemp:"Темп.",temperatureLabel:"Температура",
+    updateAvailable:"Доступна новая прошивка",openUpdate:"Открыть обновление",checkUpdates:"Проверить обновления",
+    checkingUpdates:"Проверка…",upToDate:"Прошивка актуальна",updateCheckFailed:"Ошибка проверки",
+    currentVersion:"Текущая версия",latestVersion:"Последняя версия",downloadOta:"Скачать OTA (.bin)",
+    openRelease:"Открыть релиз",wifiRequired:"Требуется подключение Wi-Fi",notCheckedYet:"Ещё не проверялось",
+    manualUploadTitle:"Загрузить прошивку (.bin)",
+    standby:"Ожидание",wakeUp:"Разбудить",standbyBanner:"Режим ожидания активен — LCD выключен. Запустите камеру или нажмите Разбудить."
   },
   fr:{
     lang:"Langue",temperatureUnit:"Unité de température",dashboard:"Tableau de bord",setup:"Réglages",setupTitle:"Configuration Wi-Fi et MQTT",
@@ -210,7 +246,13 @@ const LANGUAGES={
     cancel:"Annuler",deleteConfirm:"Supprimer le profil ?",presetDeleteFailed:"Impossible de supprimer le profil.",
     nameHint:"A–Z, 0–9 (max 6 car.)",manualControl:"Contrôle manuel",advancedSettings:"Auto-Dry & étalonnage",
     rhTargetLabel:"Humidité cible (RH)",durationLabel:"Durée",rhFinishShort:"RH ≤",
-    heater:"Chauffe",lastOneHint:"Au moins 1 profil requis",customTemp:"Cible",temperatureLabel:"Température"
+    heater:"Chauffe",lastOneHint:"Au moins 1 profil requis",customTemp:"Cible",temperatureLabel:"Température",
+    updateAvailable:"Nouvelle version disponible",openUpdate:"Ouvrir la mise à jour",checkUpdates:"Vérifier les mises à jour",
+    checkingUpdates:"Vérification…",upToDate:"Le firmware est à jour",updateCheckFailed:"Échec de la vérification",
+    currentVersion:"Version actuelle",latestVersion:"Dernière version",downloadOta:"Télécharger OTA (.bin)",
+    openRelease:"Ouvrir la version",wifiRequired:"Connexion Wi-Fi requise",notCheckedYet:"Pas encore vérifié",
+    manualUploadTitle:"Importer le firmware (.bin)",
+    standby:"Veille",wakeUp:"Réveiller",standbyBanner:"Mode veille actif — LCD éteint. Lancez une chambre ou appuyez sur Réveiller."
   },
   es:{
     lang:"Idioma",temperatureUnit:"Unidad de temperatura",dashboard:"Panel",setup:"Ajustes",setupTitle:"Configuración de Wi-Fi y MQTT",
@@ -240,7 +282,13 @@ const LANGUAGES={
     cancel:"Cancelar",deleteConfirm:"¿Eliminar perfil?",presetDeleteFailed:"No se pudo eliminar el perfil.",
     nameHint:"A–Z, 0–9 (máx. 6 car.)",manualControl:"Control manual",advancedSettings:"Auto-Dry y calibración",
     rhTargetLabel:"Humedad objetivo (RH)",durationLabel:"Duración",rhFinishShort:"RH ≤",
-    heater:"Calefactor",lastOneHint:"Se requiere al menos 1 perfil",customTemp:"Objetivo",temperatureLabel:"Temperatura"
+    heater:"Calefactor",lastOneHint:"Se requiere al menos 1 perfil",customTemp:"Objetivo",temperatureLabel:"Temperatura",
+    updateAvailable:"Nueva versión disponible",openUpdate:"Abrir actualización",checkUpdates:"Buscar actualizaciones",
+    checkingUpdates:"Comprobando…",upToDate:"El firmware está actualizado",updateCheckFailed:"Error al comprobar",
+    currentVersion:"Versión actual",latestVersion:"Última versión",downloadOta:"Descargar OTA (.bin)",
+    openRelease:"Abrir release",wifiRequired:"Se requiere conexión Wi-Fi",notCheckedYet:"Sin comprobar aún",
+    manualUploadTitle:"Subir firmware (.bin)",
+    standby:"Espera",wakeUp:"Despertar",standbyBanner:"Modo espera activo — LCD apagado. Inicia una cámara o pulsa Despertar."
   }
 };
 let currentLanguage="cs";

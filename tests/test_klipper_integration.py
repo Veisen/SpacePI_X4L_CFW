@@ -147,6 +147,15 @@ class KlipperMoonrakerIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ["/api/set?target=85.0&minutes=180&fan=1&rh_finish=1&rh_target=18.5&zone=1"],
         )
 
+    async def test_dryer_standby_remote_method(self):
+        self.assertIn("dryer_standby", self.config.server.remote_methods)
+        await self.dryer.dryer_standby(enable=1)
+        await self.dryer.dryer_standby(enable=0)
+        self.assertEqual(
+            self.requests,
+            ["/api/standby?enable=1", "/api/standby?enable=0"],
+        )
+
 
 class HttpDryerStatusTests(unittest.TestCase):
     def test_status_reports_unknown_freshness_and_detects_stale_data(self):

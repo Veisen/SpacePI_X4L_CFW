@@ -12,6 +12,7 @@ extern uint8_t hw_buttons_poll(uint32_t now_ms);
 extern void uart0_send_line(const char *s);
 extern bool hw_watchdog_init(void);
 extern void hw_watchdog_feed(void);
+extern void hw_set_lcd_power(bool on);
 
 static void send_btn_apply(uint8_t ch, float temp_c, uint32_t dur_s,
                            bool rh_finish_enabled, float rh_target_pct) {
@@ -55,6 +56,8 @@ int main(void) {
     uint32_t last_1s = now;
     uint8_t active_zone = 0u;
     bool link_was_up = false;
+    bool prev_standby = false;
+    uint8_t standby_sensor_div = 0u;
     if (!hw_watchdog_init()) {
         safety_stop_all(&state, FAULT_WATCHDOG);
         uint32_t last_sensor_poll = now;
@@ -96,6 +99,13 @@ int main(void) {
         }
 
         uint8_t btn = hw_buttons_poll(now);
+        if (btn != 0u && state.standby) {
+            safety_set_standby(&state, false);
+            if (state.link_ok) {
+                uart0_send_line("BTN WAKE\n");
+            }
+            btn = 0u; /* spotřebuj stisk na probuzení */
+        }
         if (btn != 0u) {
             if (btn & 1u) { /* Krátký PA2: přepnutí L / R */
                 if (edit_mode[active_zone] != LCD_EDIT_NONE) {
@@ -224,11 +234,26 @@ int main(void) {
 
         if ((now - last_1s) >= 1000u) {
             last_1s += 1000u;
-            sensors_poll(&state);
+            if (!state.standby || (++standby_sensor_div >= 10u)) {
+                standby_sensor_div = 0u;
+                sensors_poll(&state);
+            }
             safety_tick_1s(&state);
         }
 
         safety_evaluate(&state, now);
-        lcd_panel_tick(&state, now);
+        if (state.standby != prev_standby) {
+            prev_standby = state.standby;
+            hw_set_lcd_power(!state.standby);
+            if (!state.standby) {
+                lcd_panel_init_start(now);
+            }
+            standby_sensor_div = 0u;
+        }
+        if (state.standby) {
+            __WFI();
+        } else {
+            lcd_panel_tick(&state, now);
+        }
     }
 }

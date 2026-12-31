@@ -17,6 +17,7 @@ class FilamentDryer:
         self.server.register_remote_method("dryer_start", self.dryer_start)
         self.server.register_remote_method("dryer_stop", self.dryer_stop)
         self.server.register_remote_method("dryer_auto", self.dryer_auto)
+        self.server.register_remote_method("dryer_standby", self.dryer_standby)
 
     def _zone_query(self, zone: str) -> str:
         normalized = str(zone).strip().upper()
@@ -81,6 +82,10 @@ class FilamentDryer:
         zone_query = self._zone_query(zone)
         z_param = "?" + zone_query if zone_query else ""
         await self._post("/api/stop{}".format(z_param))
+
+    async def dryer_standby(self, enable: int = 1) -> None:
+        enabled = 1 if int(enable) != 0 else 0
+        await self._post("/api/standby?enable={}".format(enabled))
 
     async def dryer_auto(
         self,

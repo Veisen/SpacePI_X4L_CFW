@@ -524,6 +524,7 @@ void safety_init(dryer_state_t *st, uint32_t now_ms) {
     st->last_ping_ms = now_ms;
     st->ntc_armed = false;
     st->link_ok = false;
+    st->standby = false;
     for (uint8_t ch = 0u; ch < 2u; ch++) {
         st->sensor_temp_offset_c[ch] = 0.0f;
         st->sensor_rh_offset_pct[ch] = 0.0f;
@@ -581,6 +582,7 @@ void safety_set_zone(dryer_state_t *st, uint8_t ch, float target_c, uint32_t ttl
         z->fault = FAULT_NONE;
     }
 
+    st->standby = false;
     st->last_ping_ms = now_ms;
     st->link_ok = true;
 }
@@ -620,7 +622,17 @@ bool safety_start_cycle(dryer_state_t *st, uint8_t ch, float target_c,
         z->fault == FAULT_HEATER_NO_RISE) {
         z->fault = FAULT_NONE;
     }
+    st->standby = false;
     return true;
+}
+
+void safety_set_standby(dryer_state_t *st, bool en) {
+    if (en) {
+        safety_stop_all(st, FAULT_NONE);
+        st->standby = true;
+    } else {
+        st->standby = false;
+    }
 }
 
 void safety_stop_zone(dryer_state_t *st, uint8_t ch, fault_code_t reason) {

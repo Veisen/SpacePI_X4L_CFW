@@ -445,3 +445,11 @@ bool hw_watchdog_init(void) {
 void hw_watchdog_feed(void) {
     fwdgt_counter_reload();
 }
+
+void hw_set_lcd_power(bool on) {
+    if (on) {
+        gpio_bit_set(GPIOA, GPIO_PIN_6);
+    } else {
+        gpio_bit_reset(GPIOA, GPIO_PIN_6);
+    }
+}

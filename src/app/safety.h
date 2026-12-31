@@ -62,6 +62,7 @@ typedef struct {
     float sensor_rh_offset_pct[2];
     bool ntc_armed;
     bool link_ok;
+    bool standby;
 } dryer_state_t;
 
 void hw_set_ptc(uint8_t mask);
@@ -70,6 +71,7 @@ void hw_set_fans(uint8_t mask);
 void safety_init(dryer_state_t *st, uint32_t now_ms);
 void safety_on_ping(dryer_state_t *st, uint32_t now_ms);
 void safety_set_high_temp(bool en);
+void safety_set_standby(dryer_state_t *st, bool en);
 float safety_get_soft_max_c(void);
 bool safety_is_high_temp(void);
 bool safety_set_sensor_calibration(dryer_state_t *st, uint8_t ch,
