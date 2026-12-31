@@ -13,7 +13,7 @@
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.4.4";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.7";
 static bool        g_mcu_ver_checked = false;
 static bool        g_mcu_flashing    = false;
 static bool        g_hitemp_synced   = false;
@@ -107,6 +107,7 @@ struct RunPlan {
     bool     fan_on       = true;
     uint32_t remaining_s  = 0;
     uint32_t last_push_ms = 0;
+    uint32_t start_grace_until_ms = 0;
     float    rh_target_pct = RH_FINISH_DEFAULT_PCT;
     bool     rh_finish_enabled = false;
     bool     gd32_managed = false;
@@ -144,6 +145,8 @@ static PresetConfig g_presets[PRESET_MAX_COUNT];
 static uint8_t  g_preset_count = PRESET_DEFAULT_COUNT;
 static bool     g_sensor_cal_synced = false;
 static bool     g_preset_synced = false;
+static uint8_t  g_preset_sync_idx = 0u;
+static uint32_t g_last_sync_ms = 0u;
 static bool     g_link_ok    = false;
 static bool     g_has_stat   = false;
 static uint32_t g_last_rx_ms = 0;
@@ -444,6 +447,7 @@ static bool set_preset_config(uint8_t index, const char *label, float target_c,
         return false;
     }
     g_preset_synced = false;
+    g_preset_sync_idx = 0u;
     g_presets_dirty = true;
     g_pub_dirty = true;
     return true;
@@ -458,6 +462,35 @@ static bool set_preset_count(uint8_t count) {
         return false;
     }
     g_preset_synced = false;
+    g_preset_sync_idx = 0u;
+    g_presets_dirty = true;
+    g_pub_dirty = true;
+    return true;
+}
+
+static bool delete_preset_config(uint8_t index) {
+    if (g_preset_count <= 1u || index >= g_preset_count) return false;
+    PresetConfig backup[PRESET_MAX_COUNT];
+    memcpy(backup, g_presets, sizeof(g_presets));
+    uint8_t prev_count = g_preset_count;
+
+    for (uint8_t i = index; i + 1u < g_preset_count; i++) {
+        g_presets[i] = g_presets[i + 1u];
+    }
+    g_preset_count--;
+
+    bool ok = true;
+    for (uint8_t i = index; i < g_preset_count; i++) {
+        if (!save_preset_cfg(i, false)) ok = false;
+    }
+    if (!save_preset_count_cfg(g_preset_count)) ok = false;
+    if (!ok) {
+        memcpy(g_presets, backup, sizeof(g_presets));
+        g_preset_count = prev_count;
+        return false;
+    }
+    g_preset_synced = false;
+    g_preset_sync_idx = 0u;
     g_presets_dirty = true;
     g_pub_dirty = true;
     return true;
@@ -617,19 +650,23 @@ static void sync_sensor_calibration() {
     g_sensor_cal_synced = true;
 }
 
-static void sync_presets_to_gd32() {
+static bool sync_next_preset_step() {
     char cmd[80];
-    for (uint8_t i = 0u; i < g_preset_count; i++) {
-        const PresetConfig &preset = g_presets[i];
+    if (g_preset_sync_idx < g_preset_count) {
+        const PresetConfig &preset = g_presets[g_preset_sync_idx];
         snprintf(cmd, sizeof(cmd), "PSET %u %s %.1f %lu %u %.1f",
-                 (unsigned int)i, preset.label, preset.target_c,
+                 (unsigned int)g_preset_sync_idx, preset.label, preset.target_c,
                  (unsigned long)preset.duration_s,
                  preset.rh_finish_enabled ? 1u : 0u, preset.rh_target_pct);
         gd32_send(cmd);
+        g_preset_sync_idx++;
+        return true;
     }
     snprintf(cmd, sizeof(cmd), "PCNT %u", (unsigned int)g_preset_count);
     gd32_send(cmd);
+    g_preset_sync_idx = 0u;
     g_preset_synced = true;
+    return true;
 }
 
 static bool set_sensor_calibration(uint8_t ch, float temp_offset_c,
@@ -672,9 +709,10 @@ static void gd32_start_cycle(uint8_t ch, float target_c, uint32_t duration_s,
 
 static void stop_zone(uint8_t ch, bool keep_auto = false) {
     if (ch >= 2u) return;
-    g_plan[ch].active      = false;
-    g_plan[ch].target_c    = 0.0f;
-    g_plan[ch].remaining_s = 0;
+    g_plan[ch].active       = false;
+    g_plan[ch].target_c     = 0.0f;
+    g_plan[ch].remaining_s  = 0;
+    g_plan[ch].start_grace_until_ms = 0;
     g_plan[ch].gd32_managed = false;
     g_auto[ch].running     = false;
     if (!keep_auto && g_auto[ch].enabled) {
@@ -693,6 +731,7 @@ static void stop_all() {
         g_plan[ch].active      = false;
         g_plan[ch].target_c    = 0.0f;
         g_plan[ch].remaining_s = 0;
+        g_plan[ch].start_grace_until_ms = 0;
         g_plan[ch].gd32_managed = false;
         g_auto[ch].running     = false;
         if (g_auto[ch].enabled) {
@@ -731,6 +770,7 @@ static void start_zone(uint8_t ch, float target_c, uint32_t duration_s, bool fan
     g_plan[ch].fan_on       = fan_on;
     g_plan[ch].remaining_s  = duration_s;
     g_plan[ch].last_push_ms = millis();
+    g_plan[ch].start_grace_until_ms = millis() + 2500u;
     g_plan[ch].rh_finish_enabled = rh_finish_enabled;
     g_plan[ch].rh_target_pct = rh_target_pct;
     g_plan[ch].gd32_managed = true;
@@ -977,8 +1017,15 @@ static void handle_gd32_line(const char *line, uint32_t now_ms) {
                     g_z[i].rh_stable_s = (uint32_t)rh_stable[i];
                     g_z[i].rh_extension_remaining_s = (uint32_t)rh_extension[i];
                     g_plan[i].gd32_managed = true;
-                    g_plan[i].active = (phase[i] != 0u);
-                    if (g_plan[i].active) {
+                    bool stale_idle = (phase[i] == 0u) && was_active &&
+                                      g_z[i].fault == 0u &&
+                                      g_plan[i].start_grace_until_ms != 0u &&
+                                      (int32_t)(now_ms - g_plan[i].start_grace_until_ms) < 0;
+                    if (!stale_idle) {
+                        g_plan[i].active = (phase[i] != 0u);
+                        g_plan[i].start_grace_until_ms = 0u;
+                    }
+                    if (phase[i] != 0u) {
                         g_plan[i].target_c = tgt[i];
                         g_plan[i].fan_on = (fan[i] != 0u);
                         g_plan[i].rh_finish_enabled = g_z[i].rh_finish_enabled;
@@ -991,7 +1038,7 @@ static void handle_gd32_line(const char *line, uint32_t now_ms) {
                             g_plan[i].remaining_s = (uint32_t)rh_extension[i];
                         }
                         if (!was_active) g_plan[i].last_push_ms = now_ms;
-                    } else {
+                    } else if (!stale_idle) {
                         g_plan[i].remaining_s = 0u;
                     }
                 } else {
@@ -1093,8 +1140,13 @@ static bool flash_embedded_mcu_fw() {
     DryerSerial.print("GO\n");
     uart_wait_reply("OK", 2000);
     Serial.println("[MCU-OTA] Done, MCU rebooting");
-    g_mcu_flashing    = false;
-    g_hitemp_synced   = false;
+    g_mcu_flashing        = false;
+    g_hitemp_synced       = false;
+    g_sensor_cal_synced   = false;
+    g_preset_synced       = false;
+    g_preset_sync_idx     = 0u;
+    g_lcd_language_synced = false;
+    g_lcd_unit_synced     = false;
     return true;
 }
 
@@ -1196,6 +1248,7 @@ static void mqtt_on_message(char *topic, byte *payload, unsigned int length) {
             Serial.println("[MQTT] Rejected non-finite target");
             return;
         }
+        if (mins > 1440u) mins = 1440u;
         start_zone((uint8_t)ch, target, (uint32_t)mins * 60u,
                    fan != 0u, false, RH_FINISH_DEFAULT_PCT);
     }
@@ -1350,8 +1403,21 @@ static void handle_api_set() {
         return;
     }
     uint32_t duration_s = 4u * 3600u;
-    if (server.hasArg("seconds"))      duration_s = (uint32_t)server.arg("seconds").toInt();
-    else if (server.hasArg("minutes")) duration_s = (uint32_t)server.arg("minutes").toInt() * 60u;
+    if (server.hasArg("seconds")) {
+        uint32_t sec = 0u;
+        if (!parse_uint_text(server.arg("seconds").c_str(), &sec) || sec > 86400u) {
+            server.send(400, "application/json", "{\"error\":\"seconds must be 0..86400\"}");
+            return;
+        }
+        duration_s = sec;
+    } else if (server.hasArg("minutes")) {
+        uint32_t mins = 0u;
+        if (!parse_uint_text(server.arg("minutes").c_str(), &mins) || mins > 1440u) {
+            server.send(400, "application/json", "{\"error\":\"minutes must be 0..1440\"}");
+            return;
+        }
+        duration_s = mins * 60u;
+    }
     bool fan = server.hasArg("fan") ? (server.arg("fan").toInt() != 0) : true;
 
     if (server.hasArg("zone")) {
@@ -1433,6 +1499,8 @@ static void handle_api_preset() {
     }
     String label = server.arg("label");
     label.toUpperCase();
+    target = roundf(target * 10.0f) * 0.1f;
+    rh_target = roundf(rh_target * 10.0f) * 0.1f;
     if (!preset_label_valid(label.c_str()) || target < 35.0f ||
         target > max_target_c() || minutes < 30u || minutes > 1440u ||
         (rh_finish != 0u &&
@@ -1457,6 +1525,23 @@ static void handle_api_preset_count() {
     }
     if (!set_preset_count((uint8_t)count)) {
         server.send(500, "application/json", "{\"error\":\"could not persist preset count\"}");
+        return;
+    }
+    send_presets_json();
+}
+
+static void handle_api_preset_delete() {
+    uint32_t slot = 0u;
+    if (!parse_uint_arg("slot", &slot) || slot >= g_preset_count) {
+        server.send(400, "application/json", "{\"error\":\"invalid slot\"}");
+        return;
+    }
+    if (g_preset_count <= 1u) {
+        server.send(400, "application/json", "{\"error\":\"cannot delete last profile\"}");
+        return;
+    }
+    if (!delete_preset_config((uint8_t)slot)) {
+        server.send(500, "application/json", "{\"error\":\"could not delete preset\"}");
         return;
     }
     send_presets_json();
@@ -1541,23 +1626,34 @@ static void handle_setup_get() {
         "<!doctype html><html lang='cs'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         "<title data-i18n='setupTitle'>Wi-Fi & MQTT setup</title>"
-        "<style>body{font-family:system-ui,sans-serif;background:#121417;color:#e6e9ef;max-width:460px;margin:18px auto;padding:0 12px}"
-        ".card{background:#1b1f24;border:1px solid #2b313a;border-radius:10px;padding:14px}"
-        "label{display:block;font-size:.85em;color:#8b949e;margin-top:8px}"
-        "input,select{width:100%;box-sizing:border-box;background:#0d1117;color:#fff;border:1px solid #30363d;border-radius:6px;padding:8px;margin-top:3px}"
-        "button{background:#238636;color:#fff;border:0;border-radius:6px;padding:10px 14px;font-weight:600;cursor:pointer;margin-top:12px;width:100%}"
-        "button.sec{background:#30363d;margin-top:6px}a{color:#58a6ff}</style></head><body>"
-        "<div class='card'><div><strong data-i18n='setupTitle'>Wi-Fi & MQTT setup</strong>"
-        "<span style='float:right'><a href='/' data-i18n='dashboard'>Dashboard</a> | "
-        "<a href='/update' data-i18n='ota'>Update</a></span></div>"
-        "<label><span data-i18n='lang'>Language</span><select data-lang-select>"
+        "<style>"
+        "*{box-sizing:border-box}"
+        "body{font-family:system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6edf3;max-width:540px;margin:0 auto;padding:18px 14px 36px;line-height:1.45}"
+        ".top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}"
+        ".top h1{font-size:1.15em;margin:0;font-weight:700}"
+        ".nav{display:flex;gap:10px;font-size:.88em}"
+        ".card{background:#161b22;border:1px solid #2a313c;border-radius:14px;padding:16px}"
+        ".row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}"
+        "label{display:block;font-size:.8em;color:#8b949e;margin-top:10px}"
+        "input,select{width:100%;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:9px 10px;margin-top:4px;font-size:.95em}"
+        "input:focus,select:focus{outline:none;border-color:#58a6ff}"
+        ".warn{display:flex;align-items:flex-start;gap:8px;background:rgba(218,54,51,.12);border:1px solid rgba(248,81,73,.35);border-radius:10px;padding:10px;margin-top:14px;color:#ff9492;font-size:.84em}"
+        ".warn input{width:auto;margin:2px 0 0;accent-color:#f85149}"
+        "button{background:#238636;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:600;cursor:pointer;margin-top:12px;width:100%;font-size:.95em}"
+        "button:hover{background:#2ea043}button.sec{background:#21262d;border:1px solid #30363d;margin-top:8px}button.sec:hover{background:#30363d}"
+        "a{color:#58a6ff;text-decoration:none}a:hover{text-decoration:underline}"
+        "</style></head><body>"
+        "<div class='top'><h1 data-i18n='setupTitle'>Wi-Fi & MQTT setup</h1>"
+        "<div class='nav'><a href='/' data-i18n='dashboard'>Dashboard</a><a href='/update' data-i18n='ota'>Update</a></div></div>"
+        "<div class='card'>"
+        "<div class='row2'><label><span data-i18n='lang'>Language</span><select data-lang-select>"
         "<option value='cs'>Čeština</option><option value='en'>English</option>"
         "<option value='de'>Deutsch</option><option value='pl'>Polski</option>"
         "<option value='sk'>Slovenčina</option><option value='ru'>Русский</option>"
         "<option value='fr'>Français</option><option value='es'>Español</option>"
         "</select></label>"
         "<label><span data-i18n='temperatureUnit'>Temperature unit</span><select data-unit-select>"
-        "<option value='C'>°C</option><option value='F'>°F</option></select></label>"
+        "<option value='C'>°C</option><option value='F'>°F</option></select></label></div>"
         "<form method='POST' action='/setup'>"
         "<label><span data-i18n='wifiNetwork'>Wi-Fi network</span>"
         "<select id='netSel' onchange='ssid.value=this.value'><option value='' data-i18n='loadingNetworks'>-- scanning --</option></select></label>"
@@ -1567,29 +1663,28 @@ static void handle_setup_get() {
         "<label><span data-i18n='wifiPassword'>Wi-Fi password</span><input type='password' name='pass' value='");
     page += html_escape(g_cfg.wifi_pass);
     page += F("'></label>"
-        "<label><span data-i18n='hostname'>Hostname</span><input name='host' value='");
+        "<div class='row2'><label><span data-i18n='hostname'>Hostname</span><input name='host' value='");
     page += html_escape(g_cfg.hostname);
     page += F("'></label>"
         "<label><span data-i18n='otaPassword'>OTA password</span><input name='ota' value='");
     page += html_escape(g_cfg.ota_pass);
-    page += F("'></label>"
-        "<label><span data-i18n='mqttBroker'>MQTT broker (blank = disabled)</span><input name='mq_host' value='");
+    page += F("'></label></div>"
+        "<div class='row2'><label><span data-i18n='mqttBroker'>MQTT broker (blank = disabled)</span><input name='mq_host' value='");
     page += html_escape(g_cfg.mqtt_host);
     page += F("'></label>"
         "<label><span data-i18n='mqttPort'>MQTT port</span><input type='number' name='mq_port' value='");
     page += String(g_cfg.mqtt_port);
-    page += F("'></label>"
-        "<label><span data-i18n='mqttUser'>MQTT user</span><input name='mq_user' value='");
+    page += F("'></label></div>"
+        "<div class='row2'><label><span data-i18n='mqttUser'>MQTT user</span><input name='mq_user' value='");
     page += html_escape(g_cfg.mqtt_user);
     page += F("'></label>"
         "<label><span data-i18n='mqttPassword'>MQTT password</span><input type='password' name='mq_pass' value='");
     page += html_escape(g_cfg.mqtt_pass);
-    page += F("'></label>"
+    page += F("'></label></div>"
         "<label><span data-i18n='mqttBase'>MQTT base topic</span><input name='mq_base' value='");
     page += html_escape(g_cfg.mqtt_base);
     page += F("'></label>"
-        "<label style='color:#f85149;margin-top:12px'>"
-        "<input type='checkbox' name='hi_temp' value='1' style='width:auto' ");
+        "<label class='warn'><input type='checkbox' name='hi_temp' value='1' ");
     if (g_cfg.hi_temp) page += F("checked");
     page += F("><span data-i18n='highTempWarning'>High temperature override</span></label>"
         "<button type='submit' data-i18n='saveConnect'>Save and connect</button></form>"
@@ -1639,138 +1734,351 @@ static void handle_setup_post() {
 static const char INDEX_HTML[] PROGMEM = R"HTML(
 <!doctype html><html lang="cs"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Filament Dryer</title>
+<title>Space Pi X4L</title>
 <style>
-body{font-family:system-ui,sans-serif;background:#121417;color:#e6e9ef;max-width:720px;margin:16px auto;padding:0 12px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
-.card{background:#1b1f24;border:1px solid #2b313a;border-radius:10px;padding:14px}
-.row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0}
-.big{font-size:1.9em;font-weight:700}.mut{color:#8b949e;font-size:.88em}
-.ok{color:#3fb950}.err{color:#f85149}
-.badge{background:#da3633;color:#fff;font-size:.75em;font-weight:700;padding:2px 6px;border-radius:4px;margin-left:6px;display:none}
-button{background:#238636;color:#fff;border:0;border-radius:6px;padding:8px 10px;font-weight:600;cursor:pointer}
-button.sec{background:#30363d}button.stop{background:#da3633;width:100%;margin-top:8px}
-input{background:#0d1117;color:#fff;border:1px solid #30363d;border-radius:6px;padding:6px;width:68px}
-a{color:#58a6ff;text-decoration:none}
+:root{--bg:#0d1117;--card:#161b22;--sub:#11161d;--bd:#2a313c;--tx:#e6edf3;--mut:#8b949e;--ok:#2ea043;--warn:#f0883e;--info:#58a6ff;--err:#f85149;--btn:#21262d}
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx);max-width:960px;margin:0 auto;padding:14px 12px 32px;line-height:1.4}
+.hdr{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px 16px;margin-bottom:14px}
+.brand{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.brand strong{font-size:1.12em;letter-spacing:.2px}
+.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.84em;color:var(--mut)}
+.tools select{background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:5px 8px;font-size:.95em}
+.tools a{color:var(--info);text-decoration:none;padding:5px 9px;border-radius:8px;border:1px solid var(--bd);background:var(--bg)}
+.tools a:hover{border-color:var(--info)}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:.76em;font-weight:700;border:1px solid var(--bd);background:var(--bg);color:var(--mut);white-space:nowrap}
+.pill.ok{color:#56d364;border-color:rgba(46,160,67,.4);background:rgba(46,160,67,.12)}
+.pill.heat{color:#ffa657;border-color:rgba(240,136,62,.45);background:rgba(240,136,62,.14)}
+.pill.run{color:#79c0ff;border-color:rgba(88,166,255,.4);background:rgba(88,166,255,.12)}
+.pill.err{color:#ff7b72;border-color:rgba(248,81,73,.45);background:rgba(248,81,73,.14)}
+.pill.hi{background:#da3633;color:#fff;border-color:#da3633;display:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px}
+.ch-hdr{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+.ch-hdr strong{font-size:1.06em}
+.hero{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.metric{background:var(--sub);border:1px solid var(--bd);border-radius:12px;padding:12px 14px}
+.metric .lbl{font-size:.75em;color:var(--mut);text-transform:uppercase;letter-spacing:.4px}
+.metric .val{font-size:2em;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px}
+.metric .unit{font-size:.55em;color:var(--mut);font-weight:500;margin-left:2px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.meta{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:.86em;color:var(--mut);padding:8px 10px;background:var(--sub);border-radius:10px;border:1px solid var(--bd);margin-bottom:12px;font-variant-numeric:tabular-nums}
+.meta b{color:var(--tx)}
+.quick{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.qbtn{background:var(--btn);color:var(--tx);border:1px solid var(--bd);border-radius:9px;padding:6px 10px;font-size:.82em;font-weight:600;cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;line-height:1.25}
+.qbtn:hover{border-color:var(--info);background:#28303b}
+.qbtn.act{border-color:var(--warn);background:rgba(240,136,62,.15)}
+.qbtn span{font-size:.82em;color:var(--mut);font-weight:500}
+.ctrl{border-top:1px solid var(--bd);padding-top:12px}
+.ctrl-title{font-size:.76em;color:var(--mut);text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px}
+.form-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}
+.fld{display:flex;flex-direction:column;gap:3px;font-size:.78em;color:var(--mut);flex:1;min-width:74px}
+input[type=number],input[type=text]{background:var(--bg);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:8px 9px;font-size:.94em;width:100%}
+input:focus{outline:none;border-color:var(--info)}
+.chk-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:9px;font-size:.84em;color:var(--mut)}
+.chk-row label{display:flex;align-items:center;gap:6px;cursor:pointer}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--ok);margin:0}
+button{background:var(--ok);color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer;font-size:.9em}
+button:hover{filter:brightness(1.1)}
+button:disabled{opacity:.42;cursor:not-allowed}
+button.sec{background:var(--btn);color:var(--tx);border:1px solid var(--bd)}
+button.sec:hover{background:#2d343e}
+button.stop{background:#da3633;width:100%;margin-top:10px;padding:10px}
+button.stop.idle{background:var(--btn);color:var(--mut);border:1px solid var(--bd)}
+button.danger{background:rgba(248,81,73,.14);color:#ff7b72;border:1px solid rgba(248,81,73,.35);padding:5px 9px;font-size:.8em}
+button.sm{padding:5px 9px;font-size:.8em}
+details{margin-top:10px;border:1px solid var(--bd);border-radius:10px;background:var(--sub);padding:8px 10px}
+summary{cursor:pointer;font-size:.84em;color:var(--mut);font-weight:600;user-select:none}
+details[open] summary{margin-bottom:8px;color:var(--tx)}
+.adv-grp{padding:8px 0;border-top:1px solid var(--bd)}
+.adv-grp:first-of-type{border-top:0;padding-top:2px}
+.prof-card{margin-top:14px}
+.prof-hdr{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
+.prof-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.pitem{background:var(--sub);border:1px solid var(--bd);border-radius:11px;padding:11px 12px;display:flex;flex-direction:column;gap:6px}
+.pitem-top{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.pitem-name{font-size:1.05em;font-weight:700;letter-spacing:.3px}
+.pitem-meta{font-size:.84em;color:var(--mut);font-variant-numeric:tabular-nums}
+.pitem-acts{display:flex;gap:6px;margin-top:2px}
+.pitem-acts button{flex:1}
+.footer{margin-top:14px}
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.68);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
+.modal-bg.open{display:flex}
+.modal{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:18px;width:100%;max-width:400px;box-shadow:0 16px 48px rgba(0,0,0,.5)}
+.modal h3{margin:0 0 12px;font-size:1.08em}
+.modal .fld{margin-bottom:10px}
+.hint{font-size:.75em;color:var(--mut);margin-top:2px}
+.dur-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.dur-chips button{padding:3px 8px;font-size:.76em;background:var(--btn);border:1px solid var(--bd);color:var(--mut)}
+.dur-chips button:hover{color:var(--tx);border-color:var(--info)}
+.merr{display:none;background:rgba(248,81,73,.14);border:1px solid rgba(248,81,73,.4);color:#ff9492;border-radius:8px;padding:7px 10px;font-size:.84em;margin-bottom:10px}
+.macts{display:flex;gap:8px;margin-top:14px}.macts button{flex:1}
+@media(max-width:460px){.metric .val{font-size:1.65em}.grid{grid-template-columns:1fr}}
 </style></head><body>
-<div class="row"><strong data-i18n="appTitle">Filament Dryer</strong><span id="hiBadge" class="badge" data-i18n="highTemp">HIGH TEMP</span><span id="lnk" class="mut">...</span><span class="mut"><span data-i18n="wifi">Wi-Fi</span>: <b id="rssi">--</b> dBm | <a href="/setup" data-i18n="setup">Settings</a> | <select data-lang-select aria-label="Language"><option value="cs">Čeština</option><option value="en">English</option><option value="de">Deutsch</option><option value="pl">Polski</option><option value="sk">Slovenčina</option><option value="ru">Русский</option><option value="fr">Français</option><option value="es">Español</option></select> <label><span data-i18n="temperatureUnit">Temperature unit</span> <select data-unit-select><option value="C">°C</option><option value="F">°F</option></select></label></span></div>
-<div class="grid" id="zones"></div>
-<div class="card" style="margin-top:12px">
-  <div class="row"><strong data-i18n="profiles">Programmable profiles</strong>
-    <label class="mut"><span data-i18n="count">Count</span> <select id="presetCount">
-      <option>1</option><option>2</option><option>3</option><option selected>4</option>
-      <option>5</option><option>6</option><option>7</option><option>8</option>
-      <option>9</option><option>10</option><option>11</option><option>12</option>
-    </select></label>
-    <button class="sec" onclick="savePresetCount()" data-i18n="saveCount">Save count</button>
+<div class="hdr">
+  <div class="brand">
+    <strong data-i18n="appTitle">Filament Dryer</strong>
+    <span id="hiBadge" class="pill hi" data-i18n="highTemp">HIGH TEMP</span>
+    <span id="lnk" class="pill">...</span>
+    <span class="pill"><span data-i18n="wifi">Wi-Fi</span> <span id="rssi">--</span></span>
   </div>
-  <div id="presetSettings"></div>
+  <div class="tools">
+    <select data-lang-select aria-label="Language">
+      <option value="cs">Čeština</option><option value="en">English</option>
+      <option value="de">Deutsch</option><option value="pl">Polski</option>
+      <option value="sk">Slovenčina</option><option value="ru">Русский</option>
+      <option value="fr">Français</option><option value="es">Español</option>
+    </select>
+    <select data-unit-select aria-label="Unit"><option value="C">°C</option><option value="F">°F</option></select>
+    <a href="/setup" data-i18n="setup">Settings</a>
+    <a href="/update" data-i18n="ota">Update</a>
+  </div>
 </div>
-<button class="stop" onclick="fetch('/api/stop',{method:'POST'}).then(upd)" data-i18n="stopAll">STOP ALL</button>
+
+<div class="grid" id="zones"></div>
+
+<div class="card prof-card">
+  <div class="prof-hdr">
+    <div class="brand">
+      <strong data-i18n="profiles">Filament profiles</strong>
+      <span class="pill" id="profCount">0 / 12</span>
+    </div>
+    <button id="addProfBtn" onclick="openProfileModal(-1)" data-i18n="addProfile">+ Add type</button>
+  </div>
+  <div class="prof-grid" id="profGrid"></div>
+</div>
+
+<div class="footer">
+  <button class="stop" onclick="fetch('/api/stop',{method:'POST'}).then(upd)" data-i18n="stopAll">STOP ALL</button>
+</div>
+
+<div class="modal-bg" id="profModal" onclick="if(event.target===this)closeProfileModal()">
+  <div class="modal">
+    <h3 id="mTitle">Profile</h3>
+    <div class="merr" id="mErr"></div>
+    <div class="fld">
+      <span data-i18n="presetName">Name</span>
+      <input id="mLabel" type="text" maxlength="6" placeholder="NYLON" oninput="this.value=this.value.toUpperCase().replace(/[^A-Z0-9]/g,'')">
+      <span class="hint" data-i18n="nameHint">A–Z, 0–9 (max 6 chars)</span>
+    </div>
+    <div class="form-row">
+      <div class="fld">
+        <span><span data-i18n="customTemp">Target</span> (<span data-temperature-unit>°C</span>)</span>
+        <input id="mTarget" type="number" step="0.5" value="60">
+      </div>
+      <div class="fld">
+        <span><span data-i18n="durationLabel">Duration</span> (<span data-i18n="minutes">min</span>)</span>
+        <input id="mMinutes" type="number" min="30" max="1440" step="30" value="240">
+      </div>
+    </div>
+    <div class="dur-chips">
+      <button type="button" onclick="$('mMinutes').value=120">2h</button>
+      <button type="button" onclick="$('mMinutes').value=240">4h</button>
+      <button type="button" onclick="$('mMinutes').value=360">6h</button>
+      <button type="button" onclick="$('mMinutes').value=480">8h</button>
+      <button type="button" onclick="$('mMinutes').value=720">12h</button>
+    </div>
+    <div class="chk-row" style="margin-top:12px">
+      <label><input id="mRhOn" type="checkbox" onchange="$('mRhTarget').disabled=!this.checked"> <span data-i18n="rhFinishCheck">Finish at RH ≤</span></label>
+      <div style="display:flex;align-items:center;gap:4px">
+        <input id="mRhTarget" type="number" min="5" max="60" step="1" value="20" style="width:68px" disabled> <span>%</span>
+      </div>
+    </div>
+    <div class="macts">
+      <button type="button" class="sec" onclick="closeProfileModal()" data-i18n="cancel">Cancel</button>
+      <button type="button" onclick="saveModalProfile()" data-i18n="save">Save</button>
+    </div>
+  </div>
+</div>
+
 <script src="/lang.js"></script>
 <script>
 const $=id=>document.getElementById(id);
-let presetData=[], presetCount=4;
+let presetData=[], maxTempC=70, editingSlot=-1, lastZones=[{},{}];
 $('zones').innerHTML=[0,1].map(i=>`
 <div class="card">
-  <div class="row"><strong data-i18n="${i?'right':'left'}">${i?'Right chamber (R)':'Left chamber (L)'}</strong><span id="flt${i}" class="mut">NO FAULT</span></div>
-  <div class="row"><div class="big"><span id="t${i}">--</span> <span data-temperature-unit>°C</span></div><div class="big"><span id="rh${i}">--</span> %</div></div>
-  <div class="row mut"><span><span data-i18n="target">Target</span>: <b id="tgt${i}">0</b> <span data-temperature-unit>°C</span></span><span><span data-i18n="remaining">Remaining</span>: <b id="rem${i}">0:00</b></span></div>
-  <div class="row mut"><span><span data-i18n="phase">Phase</span>: <b id="phase${i}">READY</b></span><span id="rhProgress${i}"></span></div>
-  <div class="row mut"><span>NTC: <b id="ntc${i}">--</b> <span data-temperature-unit>°C</span></span><span>PTC: <b id="ptc${i}">0</b> | <span data-i18n="fan">FAN</span>: <b id="fan${i}">0</b></span></div>
-  <div class="row" id="presetButtons${i}"></div>
-  <div class="row">
-    <label class="mut"><span data-temperature-unit>°C</span> <input data-temperature-input id="inT${i}" type="number" min="30" max="70" value="60"></label>
-    <label class="mut"><span data-i18n="minutes">min</span> <input id="inM${i}" type="number" min="10" max="1440" value="240"></label>
-    <button onclick="go(${i},$('inT${i}').value,$('inM${i}').value)" data-i18n="start">Start</button>
+  <div class="ch-hdr">
+    <strong data-i18n="${i?'right':'left'}">${i?'Right chamber (R)':'Left chamber (L)'}</strong>
+    <span id="statusPill${i}" class="pill">READY</span>
   </div>
-  <div class="row mut">
-    <label><input id="rhFinish${i}" type="checkbox" style="width:auto"> <span data-i18n="rhFinishCheck">Finish at RH ≤</span></label>
-    <input id="rhTarget${i}" type="number" min="5" max="60" value="20" style="width:50px"> %
+  <div class="hero">
+    <div class="metric">
+      <div class="lbl" data-i18n="customTemp">Temp</div>
+      <div class="val"><span id="t${i}">--</span><span class="unit" data-temperature-unit>°C</span></div>
+    </div>
+    <div class="metric">
+      <div class="lbl" data-i18n="humidity">Humidity</div>
+      <div class="val"><span id="rh${i}">--</span><span class="unit">%</span></div>
+    </div>
   </div>
-  <div class="row mut">
-    <label><span data-i18n="calibrationT">Temperature calibration</span> <input data-temperature-input data-temperature-delta="true" id="tCal${i}" type="number" min="-5" max="5" step="0.1" value="0" style="width:54px"> <span data-temperature-unit>°C</span></label>
-    <label>RH <input id="rhCal${i}" type="number" min="-15" max="15" step="0.1" value="0" style="width:54px"> %</label>
-    <button class="sec" onclick="saveCal(${i})" data-i18n="calibrate">Calibrate</button>
+  <div class="chips">
+    <span class="pill">NTC: <b id="ntc${i}">--</b> <span data-temperature-unit>°C</span></span>
+    <span id="ptcPill${i}" class="pill">PTC: <b id="ptc${i}">OFF</b></span>
+    <span id="fanPill${i}" class="pill"><span data-i18n="fan">FAN</span>: <b id="fan${i}">OFF</b></span>
+    <span id="rhProgPill${i}" class="pill" style="display:none"></span>
   </div>
-  <div class="row mut">
-    <label><input id="auEn${i}" type="checkbox" style="width:auto"> <span data-i18n="auto">Auto ≥</span></label>
-    <input id="auRh${i}" type="number" min="15" max="60" value="25" style="width:50px"> %
-    <input data-temperature-input id="auT${i}" type="number" min="35" max="70" value="60" style="width:50px"> <span data-temperature-unit>°C</span>
-    <button class="sec" onclick="setAuto(${i})" data-i18n="save">Save</button>
+  <div class="meta">
+    <span><span data-i18n="target">Target</span>: <b id="tgt${i}">0</b> <span data-temperature-unit>°C</span></span>
+    <span><span data-i18n="remaining">Remaining</span>: <b id="rem${i}">--</b></span>
   </div>
-  <button class="stop" onclick="fetch('/api/stop?zone=${i}',{method:'POST'}).then(upd)"><span data-i18n="stop">STOP</span> ${i?'R':'L'}</button>
+  <div class="quick" id="presetButtons${i}"></div>
+  <div class="ctrl">
+    <div class="ctrl-title" data-i18n="manualControl">Manual control</div>
+    <div class="form-row">
+      <label class="fld"><span data-temperature-unit>°C</span><input data-temperature-input id="inT${i}" type="number" min="30" max="70" value="60"></label>
+      <label class="fld"><span data-i18n="minutes">min</span><input id="inM${i}" type="number" min="10" max="1440" value="240"></label>
+      <button onclick="go(${i},$('inT${i}').value,$('inM${i}').value)" data-i18n="start">Start</button>
+    </div>
+    <div class="chk-row">
+      <label><input id="rhFinish${i}" type="checkbox"> <span data-i18n="rhFinishCheck">Finish at RH ≤</span></label>
+      <div style="display:flex;align-items:center;gap:4px"><input id="rhTarget${i}" type="number" min="5" max="60" value="20" style="width:62px"><span>%</span></div>
+    </div>
+    <button id="stopBtn${i}" class="stop idle" onclick="fetch('/api/stop?zone=${i}',{method:'POST'}).then(upd)"><span data-i18n="stop">STOP</span> ${i?'R':'L'}</button>
+  </div>
+  <details>
+    <summary data-i18n="advancedSettings">Auto-Dry & calibration</summary>
+    <div class="adv-grp">
+      <div class="chk-row" style="margin-top:0">
+        <label><input id="auEn${i}" type="checkbox"> <span data-i18n="auto">Auto ≥</span></label>
+        <div style="display:flex;align-items:center;gap:4px">
+          <input id="auRh${i}" type="number" min="15" max="60" value="25" style="width:58px"><span>%</span>
+          <input data-temperature-input id="auT${i}" type="number" min="35" max="70" value="60" style="width:62px"><span data-temperature-unit>°C</span>
+          <button class="sec sm" onclick="setAuto(${i})" data-i18n="save">Save</button>
+        </div>
+      </div>
+    </div>
+    <div class="adv-grp">
+      <div class="form-row">
+        <label class="fld"><span data-i18n="calibrationT">Temp cal</span> (<span data-temperature-unit>°C</span>)<input data-temperature-input data-temperature-delta="true" id="tCal${i}" type="number" min="-5" max="5" step="0.1" value="0"></label>
+        <label class="fld">RH (%)<input id="rhCal${i}" type="number" min="-15" max="15" step="0.1" value="0"></label>
+        <button class="sec sm" onclick="saveCal(${i})" data-i18n="calibrate">Calibrate</button>
+      </div>
+    </div>
+  </details>
 </div>`).join('');
+
 initLanguage();
 window.onLanguageChanged=()=>upd();
-window.onTemperatureUnitChanged=(previous,next)=>{
-  document.querySelectorAll('[data-temperature-input]').forEach(input=>{
-    if(input.value==='') return;
-    const value=Number(input.value);
-    if(!Number.isFinite(value)) return;
-    const isDelta=input.dataset.temperatureDelta==='true';
-    const celsius=isDelta?(previous==='F'?value/1.8:value):(previous==='F'?(value-32)/1.8:value);
-    input.value=isDelta?(next==='F'?celsius*1.8:celsius):(next==='F'?celsius*1.8+32:celsius);
+window.onTemperatureUnitChanged=(prev,next)=>{
+  document.querySelectorAll('[data-temperature-input]').forEach(inp=>{
+    if(inp.value==='')return;
+    const v=Number(inp.value);
+    if(!Number.isFinite(v))return;
+    const isD=inp.dataset.temperatureDelta==='true';
+    const c=isD?(prev==='F'?v/1.8:v):(prev==='F'?(v-32)/1.8:v);
+    inp.value=(isD?(next==='F'?c*1.8:c):(next==='F'?c*1.8+32:c)).toFixed(1);
   });
+  if($('profModal').classList.contains('open')){
+    const mv=Number($('mTarget').value);
+    if(Number.isFinite(mv)){
+      const c=prev==='F'?(mv-32)/1.8:mv;
+      $('mTarget').value=(next==='F'?c*1.8+32:c).toFixed(1);
+    }
+  }
   upd();
 };
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeProfileModal();});
+
+function fmt(s){
+  if(!s)return '--';
+  const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sc=s%60;
+  return h?`${h}h ${String(m).padStart(2,'0')}m`:`${m}:${String(sc).padStart(2,'0')}`;
+}
+function fmtDur(mins){
+  const h=Math.floor(mins/60),m=mins%60;
+  return h?(m?`${h}h ${m}m`:`${h}h`):`${m}m`;
+}
 function go(z,t,m){
   const rhOn=$('rhFinish'+z).checked?1:0, rh=$('rhTarget'+z).value;
   fetch(`/api/set?zone=${z}&target=${temperatureToC(Number(t))}&minutes=${m}&fan=1&rh_finish=${rhOn}&rh_target=${rh}`,{method:'POST'}).then(upd);
 }
-function goPreset(z,index){
-  const p=presetData[index];
+function goPreset(z,idx){
+  const p=presetData[idx];
   if(!p)return;
   fetch(`/api/set?zone=${z}&target=${p.target_c}&seconds=${p.minutes*60}&fan=1&rh_finish=${p.rh_finish?1:0}&rh_target=${p.rh_target}`,{method:'POST'}).then(upd);
 }
-function savePreset(index){
-  const label=$('pLabel'+index).value, target=temperatureToC(Number($('pTarget'+index).value));
-  const minutes=$('pMinutes'+index).value, rhOn=$('pRhOn'+index).checked?1:0;
-  const rh=$('pRhTarget'+index).value;
-  fetch(`/api/preset?slot=${index}&label=${encodeURIComponent(label)}&target=${target}&minutes=${minutes}&rh_finish=${rhOn}&rh_target=${rh}`,{method:'POST'}).then(async r=>{
-    if(!r.ok){alert(tr('presetSaveFailed'));return;}
-    upd();
-  });
-}
-function savePresetCount(){
-  fetch(`/api/preset_count?count=${$('presetCount').value}`,{method:'POST'}).then(async r=>{
-    if(!r.ok){alert(tr('countSaveFailed'));return;}
-    upd();
-  });
-}
-function renderPresets(p,maxT){
-  presetData=p.presets; presetCount=p.count;
-  if(document.activeElement!==$('presetCount')) $('presetCount').value=p.count;
-  [0,1].forEach(z=>{
-    $('presetButtons'+z).innerHTML=presetData.map((item,index)=>
-      `<button class="sec" onclick="goPreset(${z},${index})">${item.label} ${temperatureFromC(item.target_c).toFixed(0)}${temperatureUnitSymbol()}</button>`
-    ).join('');
-  });
-  const panel=$('presetSettings');
-  if(panel.dataset.count!==String(p.count)){
-    panel.dataset.count=String(p.count);
-    panel.innerHTML=presetData.map((item,index)=>`
-      <div class="row mut">
-        <b>${index+1}.</b>
-        <label><span data-i18n="presetName">Name</span> <input id="pLabel${index}" maxlength="6" style="width:58px"></label>
-        <label><span data-temperature-unit>°C</span> <input data-temperature-input id="pTarget${index}" type="number" min="35" max="${$('inT0').max}" step="0.1" style="width:58px"></label>
-        <label><span data-i18n="minutes">min</span> <input id="pMinutes${index}" type="number" min="30" max="1440" style="width:66px"></label>
-        <label><input id="pRhOn${index}" type="checkbox" style="width:auto"> RH</label>
-        <input id="pRhTarget${index}" type="number" min="5" max="60" style="width:54px"> %
-        <button class="sec" onclick="savePreset(${index})" data-i18n="save">Save</button>
-      </div>`).join('');
-    translateElements();
+function openProfileModal(slot){
+  editingSlot=slot;
+  $('mErr').style.display='none';
+  $('mTitle').textContent=slot<0?tr('newProfile'):tr('editProfile');
+  $('mTarget').min=temperatureFromC(35).toFixed(1);
+  $('mTarget').max=temperatureFromC(maxTempC).toFixed(1);
+  if(slot<0){
+    $('mLabel').value='';
+    $('mTarget').value=temperatureFromC(60).toFixed(1);
+    $('mMinutes').value=240;
+    $('mRhOn').checked=false;
+    $('mRhTarget').value=20;
+    $('mRhTarget').disabled=true;
+  }else{
+    const p=presetData[slot];
+    if(!p)return;
+    $('mLabel').value=p.label;
+    $('mTarget').value=temperatureFromC(p.target_c).toFixed(1);
+    $('mMinutes').value=p.minutes;
+    $('mRhOn').checked=!!p.rh_finish;
+    $('mRhTarget').value=p.rh_target.toFixed(0);
+    $('mRhTarget').disabled=!p.rh_finish;
   }
-  presetData.forEach((item,index)=>{
-    $('pTarget'+index).min=temperatureFromC(35);
-    $('pTarget'+index).max=temperatureFromC(maxT);
-    $('pTarget'+index).step=0.1;
-    if(document.activeElement!==$('pLabel'+index)) $('pLabel'+index).value=item.label;
-    if(document.activeElement!==$('pTarget'+index)) $('pTarget'+index).value=temperatureFromC(item.target_c).toFixed(1);
-    if(document.activeElement!==$('pMinutes'+index)) $('pMinutes'+index).value=item.minutes;
-    if(document.activeElement!==$('pRhOn'+index)) $('pRhOn'+index).checked=item.rh_finish;
-    if(document.activeElement!==$('pRhTarget'+index)) $('pRhTarget'+index).value=item.rh_target.toFixed(1);
+  $('profModal').classList.add('open');
+  setTimeout(()=>$('mLabel').focus(),50);
+}
+function closeProfileModal(){$('profModal').classList.remove('open');}
+function showModalErr(msg){$('mErr').textContent=msg;$('mErr').style.display='block';}
+async function saveModalProfile(){
+  const label=$('mLabel').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
+  const targetC=Math.round(temperatureToC(Number($('mTarget').value))*10)/10;
+  const minutes=parseInt($('mMinutes').value,10);
+  const rhOn=$('mRhOn').checked?1:0;
+  const rh=Math.round(Number($('mRhTarget').value)*10)/10;
+  if(!label||label.length>6){showModalErr(tr('nameHint'));return;}
+  if(!Number.isFinite(targetC)||targetC<35||targetC>maxTempC){
+    showModalErr(`${temperatureFromC(35).toFixed(0)}–${temperatureFromC(maxTempC).toFixed(0)} ${temperatureUnitSymbol()}`);return;
+  }
+  if(!Number.isFinite(minutes)||minutes<30||minutes>1440){showModalErr('30–1440 min');return;}
+  if(rhOn&&(!Number.isFinite(rh)||rh<5||rh>60)){showModalErr('RH 5–60 %');return;}
+  const slot=editingSlot<0?presetData.length:editingSlot;
+  if(slot>=12){showModalErr('Max 12');return;}
+  try{
+    const r=await fetch(`/api/preset?slot=${slot}&label=${encodeURIComponent(label)}&target=${targetC}&minutes=${minutes}&rh_finish=${rhOn}&rh_target=${rh}`,{method:'POST'});
+    if(!r.ok){showModalErr(tr('presetSaveFailed'));return;}
+    closeProfileModal();
+    upd();
+  }catch(e){showModalErr(tr('presetSaveFailed'));}
+}
+async function deleteProfile(slot){
+  const p=presetData[slot];
+  if(!p||presetData.length<=1)return;
+  if(!confirm(`${tr('deleteConfirm')} (${p.label})`))return;
+  const r=await fetch(`/api/preset_delete?slot=${slot}`,{method:'POST'});
+  if(!r.ok){alert(tr('presetDeleteFailed'));return;}
+  upd();
+}
+function renderPresets(p){
+  presetData=p.presets||[];
+  $('profCount').textContent=`${presetData.length} / 12`;
+  $('addProfBtn').disabled=presetData.length>=12;
+  const u=temperatureUnitSymbol();
+  [0,1].forEach(z=>{
+    const cur=lastZones[z]||{};
+    $('presetButtons'+z).innerHTML=presetData.map((it,i)=>{
+      const match=cur.active&&Math.abs(cur.target_c-it.target_c)<0.3;
+      const rhTxt=it.rh_finish?` · ≤${it.rh_target.toFixed(0)}%`:'';
+      return `<button class="qbtn${match?' act':''}" onclick="goPreset(${z},${i})">${it.label}<span>${temperatureFromC(it.target_c).toFixed(0)}${u} · ${fmtDur(it.minutes)}${rhTxt}</span></button>`;
+    }).join('');
   });
+  $('profGrid').innerHTML=presetData.map((it,i)=>`
+    <div class="pitem">
+      <div class="pitem-top">
+        <span class="pitem-name">${it.label}</span>
+        ${it.rh_finish?`<span class="pill run">${tr('rhFinishShort')} ${it.rh_target.toFixed(0)}%</span>`:''}
+      </div>
+      <div class="pitem-meta">${temperatureFromC(it.target_c).toFixed(1)} ${u} · ${fmtDur(it.minutes)}</div>
+      <div class="pitem-acts">
+        <button class="sec sm" onclick="openProfileModal(${i})">${tr('edit')}</button>
+        <button class="danger" ${presetData.length<=1?`disabled title="${tr('lastOneHint')}"`:''} onclick="deleteProfile(${i})">${tr('del')}</button>
+      </div>
+    </div>`).join('');
 }
 function saveCal(z){
   const t=temperatureDeltaToC(Number($('tCal'+z).value)), rh=$('rhCal'+z).value;
@@ -1783,42 +2091,66 @@ function setAuto(z){
   const en=$('auEn'+z).checked?1:0, rh=$('auRh'+z).value, t=temperatureToC(Number($('auT'+z).value));
   fetch(`/api/auto?zone=${z}&enable=${en}&rh=${rh}&target=${t}`,{method:'POST'}).then(upd);
 }
-function fmt(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sc=s%60;return h?`${h}h ${String(m).padStart(2,'0')}m`:`${m}:${String(sc).padStart(2,'0')}`;}
 async function upd(){
   try{
-    const d=await(await fetch('/api/status')).json();
+    const [d,p]=await Promise.all([
+      fetch('/api/status').then(r=>r.json()),
+      fetch('/api/presets').then(r=>r.json())
+    ]);
     setLocaleFromDevice(d.language);
     setTemperatureUnitFromDevice(d.unit);
-    const p=await(await fetch('/api/presets')).json();
-    const maxT=d.max_t||70;
-    renderPresets(p,maxT);
+    maxTempC=d.max_t||70;
+    lastZones=d.zones||[{},{}];
+    renderPresets(p);
     $('lnk').textContent=d.online?tr('gd32Online'):tr('gd32Offline');
-    $('lnk').className=d.online?'ok':'err';
-    $('rssi').textContent=d.ap_mode?'AP':d.wifi_rssi;
-    $('hiBadge').style.display=d.hi_temp?'inline-block':'none';
+    $('lnk').className='pill '+(d.online?'ok':'err');
+    $('rssi').textContent=d.ap_mode?'AP':(d.wifi_rssi+' dBm');
+    $('hiBadge').style.display=d.hi_temp?'inline-flex':'none';
     d.zones.forEach((z,i)=>{
-      $('inT'+i).min=temperatureFromC(30);$('inT'+i).max=temperatureFromC(maxT);
-      $('auT'+i).min=temperatureFromC(35);$('auT'+i).max=temperatureFromC(maxT);
-      $('tCal'+i).min=temperatureUnitSymbol()==='°F'?-9:-5;
-      $('tCal'+i).max=temperatureUnitSymbol()==='°F'?9:5;
-      $('tCal'+i).step=temperatureUnitSymbol()==='°F'?0.2:0.1;
-      $('t'+i).textContent=temperatureFromC(z.temp_c).toFixed(1);$('rh'+i).textContent=z.rh_pct.toFixed(0);
-      $('tgt'+i).textContent=temperatureFromC(z.target_c).toFixed(0);$('rem'+i).textContent=fmt(z.remaining_s);
-      $('phase'+i).textContent=tr(({PREHEAT:'preheat',DRYING:'drying',RH_FINISH:'rhFinish',IDLE:'ready'})[z.phase]||'ready');
-      $('rhProgress'+i).textContent=z.rh_finish?(z.rh_valid?`${z.rh_pct.toFixed(0)} / ${z.rh_target.toFixed(0)} %`:tr('sensorUnavailable')):'';
-      $('ntc'+i).textContent=typeof z.ntc_c==='number'?temperatureFromC(z.ntc_c).toFixed(1):'--';$('ptc'+i).textContent=z.ptc?tr('on'):tr('off');
+      $('inT'+i).min=temperatureFromC(30).toFixed(0);
+      $('inT'+i).max=temperatureFromC(maxTempC).toFixed(0);
+      $('auT'+i).min=temperatureFromC(35).toFixed(0);
+      $('auT'+i).max=temperatureFromC(maxTempC).toFixed(0);
+      const isF=temperatureUnitSymbol()==='°F';
+      $('tCal'+i).min=isF?-9:-5;$('tCal'+i).max=isF?9:5;$('tCal'+i).step=isF?0.2:0.1;
+      $('t'+i).textContent=temperatureFromC(z.temp_c).toFixed(1);
+      $('rh'+i).textContent=z.rh_pct.toFixed(0);
+      $('tgt'+i).textContent=z.active?temperatureFromC(z.target_c).toFixed(0):'--';
+      $('rem'+i).textContent=z.active?fmt(z.remaining_s):'--';
+      const pill=$('statusPill'+i);
+      if(z.fault){
+        pill.textContent=z.fault<=8?tr(`fault${z.fault}`):tr('faultUnknown');
+        pill.className='pill err';
+      }else{
+        const pk=({PREHEAT:'preheat',DRYING:'drying',RH_FINISH:'rhFinish',IDLE:'ready'})[z.phase]||'ready';
+        pill.textContent=tr(pk);
+        pill.className='pill '+(z.phase==='PREHEAT'?'heat':(z.phase==='DRYING'||z.phase==='RH_FINISH'?'run':'ok'));
+      }
+      const rhP=$('rhProgPill'+i);
+      if(z.rh_finish){
+        rhP.style.display='inline-flex';
+        rhP.className='pill '+(z.rh_valid?'run':'err');
+        rhP.textContent=z.rh_valid?`RH ${z.rh_pct.toFixed(0)} → ≤${z.rh_target.toFixed(0)}%`:tr('sensorUnavailable');
+      }else{
+        rhP.style.display='none';
+      }
+      $('ntc'+i).textContent=typeof z.ntc_c==='number'?temperatureFromC(z.ntc_c).toFixed(1):'--';
+      $('ptc'+i).textContent=z.ptc?tr('on'):tr('off');
+      $('ptcPill'+i).className='pill'+(z.ptc?' heat':'');
       $('fan'+i).textContent=z.fan?tr('on'):tr('off');
-      $('flt'+i).textContent=z.fault<=8?tr(`fault${z.fault}`):tr('faultUnknown');$('flt'+i).className=z.fault?'err':'mut';
+      $('fanPill'+i).className='pill'+(z.fan?' ok':'');
+      $('stopBtn'+i).className='stop'+(z.active||z.fault?'':' idle');
       if(document.activeElement!==$('auEn'+i)) $('auEn'+i).checked=!!z.auto;
       if(document.activeElement!==$('auRh'+i)) $('auRh'+i).value=z.auto_rh;
-      if(document.activeElement!==$('auT'+i))  $('auT'+i).value=temperatureFromC(z.auto_t).toFixed(1);
+      if(document.activeElement!==$('auT'+i)) $('auT'+i).value=temperatureFromC(z.auto_t).toFixed(1);
       if(document.activeElement!==$('rhFinish'+i)) $('rhFinish'+i).checked=!!z.rh_finish;
       if(document.activeElement!==$('rhTarget'+i)) $('rhTarget'+i).value=z.rh_target;
       if(document.activeElement!==$('tCal'+i)) $('tCal'+i).value=temperatureDeltaFromC(z.temp_cal_offset_c).toFixed(1);
       if(document.activeElement!==$('rhCal'+i)) $('rhCal'+i).value=z.rh_cal_offset_pct.toFixed(1);
     });
-  }catch(e){$('lnk').textContent=tr('httpError');$('lnk').className='err';}
+  }catch(e){$('lnk').textContent=tr('httpError');$('lnk').className='pill err';}
 }
+upd();
 setInterval(upd,2000);
 </script></body></html>
 )HTML";
@@ -1838,16 +2170,30 @@ void setup() {
 
     server.on("/update", HTTP_GET, []() {
         server.send(200, "text/html",
-            "<!doctype html><html lang='cs'><meta charset='utf-8'><body style='background:#121417;color:#fff;font-family:sans-serif'>"
-            "<h3 data-i18n='firmwareUpdate'>Firmware update</h3>"
-            "<select data-lang-select><option value='cs'>Čeština</option><option value='en'>English</option>"
+            "<!doctype html><html lang='cs'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title data-i18n='firmwareUpdate'>Firmware update</title>"
+            "<style>*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;background:#0d1117;color:#e6edf3;max-width:460px;margin:0 auto;padding:18px 14px}"
+            ".top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px}"
+            ".top h1{font-size:1.15em;margin:0}.nav{display:flex;gap:10px;font-size:.88em}"
+            ".card{background:#161b22;border:1px solid #2a313c;border-radius:14px;padding:16px}"
+            ".row2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}"
+            "label{display:block;font-size:.8em;color:#8b949e}select,input[type=file]{width:100%;background:#0d1117;color:#e6edf3;border:1px solid #30363d;border-radius:8px;padding:8px 10px;margin-top:4px}"
+            "button{background:#238636;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:600;cursor:pointer;width:100%;margin-top:12px;font-size:.95em}"
+            "a{color:#58a6ff;text-decoration:none}</style></head><body>"
+            "<div class='top'><h1 data-i18n='firmwareUpdate'>Firmware update</h1>"
+            "<div class='nav'><a href='/' data-i18n='dashboard'>Dashboard</a><a href='/setup' data-i18n='setup'>Settings</a></div></div>"
+            "<div class='card'><div class='row2'>"
+            "<label><span data-i18n='lang'>Language</span><select data-lang-select>"
+            "<option value='cs'>Čeština</option><option value='en'>English</option>"
             "<option value='de'>Deutsch</option><option value='pl'>Polski</option>"
             "<option value='sk'>Slovenčina</option><option value='ru'>Русский</option>"
-            "<option value='fr'>Français</option><option value='es'>Español</option></select>"
-            "<label data-i18n='temperatureUnit'>Temperature unit</label>"
-            "<select data-unit-select><option value='C'>°C</option><option value='F'>°F</option></select>"
+            "<option value='fr'>Français</option><option value='es'>Español</option></select></label>"
+            "<label><span data-i18n='temperatureUnit'>Temperature unit</span>"
+            "<select data-unit-select><option value='C'>°C</option><option value='F'>°F</option></select></label></div>"
             "<form method='POST' action='/update' enctype='multipart/form-data'>"
-            "<input type='file' name='fw' accept='.bin'><button type='submit' data-i18n='upload'>Upload</button></form>"
+            "<input type='file' name='fw' accept='.bin' required>"
+            "<button type='submit' data-i18n='upload'>Upload</button></form></div>"
             "<script src='/lang.js'></script><script>initLanguage();</script></body></html>");
     });
 
@@ -1865,11 +2211,20 @@ void setup() {
             HTTPUpload &up = server.upload();
             if (up.status == UPLOAD_FILE_START) {
                 stop_all();
-                Update.begin(UPDATE_SIZE_UNKNOWN);
+                if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+                    Serial.printf("[OTA] Update.begin failed: %s\n", Update.errorString());
+                }
             } else if (up.status == UPLOAD_FILE_WRITE) {
-                Update.write(up.buf, up.currentSize);
+                if (Update.write(up.buf, up.currentSize) != up.currentSize) {
+                    Serial.printf("[OTA] Update.write failed: %s\n", Update.errorString());
+                }
             } else if (up.status == UPLOAD_FILE_END) {
-                Update.end(true);
+                if (!Update.end(true)) {
+                    Serial.printf("[OTA] Update.end failed: %s\n", Update.errorString());
+                }
+            } else if (up.status == UPLOAD_FILE_ABORTED) {
+                Update.abort();
+                Serial.println("[OTA] Upload aborted");
             }
         });
 
@@ -1891,6 +2246,7 @@ void setup() {
     server.on("/api/cal", HTTP_ANY, handle_api_calibration);
     server.on("/api/preset", HTTP_ANY, handle_api_preset);
     server.on("/api/preset_count", HTTP_ANY, handle_api_preset_count);
+    server.on("/api/preset_delete", HTTP_ANY, handle_api_preset_delete);
     server.on("/api/stop", HTTP_ANY, handle_api_stop);
     server.on("/api/auto", HTTP_ANY, handle_api_auto);
     server.onNotFound([]() {
@@ -1911,21 +2267,29 @@ void loop() {
 
     if (!g_mcu_flashing) {
         if (!gd32_is_online(now)) {
+            g_hitemp_synced = false;
             g_sensor_cal_synced = false;
             g_preset_synced = false;
+            g_preset_sync_idx = 0u;
             g_lcd_language_synced = false;
             g_lcd_unit_synced = false;
-        } else if (!g_sensor_cal_synced) {
-            sync_sensor_calibration();
-        }
-        if (gd32_is_online(now) && !g_preset_synced) {
-            sync_presets_to_gd32();
-        }
-        if (gd32_is_online(now) && !g_lcd_language_synced) {
-            sync_lcd_language();
-        }
-        if (gd32_is_online(now) && !g_lcd_unit_synced) {
-            sync_lcd_temperature_unit();
+        } else if ((now - g_last_sync_ms) >= 50u) {
+            if (!g_hitemp_synced) {
+                gd32_sync_hitemp();
+                g_last_sync_ms = now;
+            } else if (!g_sensor_cal_synced) {
+                sync_sensor_calibration();
+                g_last_sync_ms = now;
+            } else if (!g_preset_synced) {
+                sync_next_preset_step();
+                g_last_sync_ms = now;
+            } else if (!g_lcd_language_synced) {
+                sync_lcd_language();
+                g_last_sync_ms = now;
+            } else if (!g_lcd_unit_synced) {
+                sync_lcd_temperature_unit();
+                g_last_sync_ms = now;
+            }
         }
 
         if ((now - g_last_ping_ms) >= PING_INTERVAL_MS) {

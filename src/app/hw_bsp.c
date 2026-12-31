@@ -181,20 +181,32 @@ void hw_init(void) {
 #define AHT20_CH1_SCL_MASK  (1u << 14)  /* PB14 (0x4000) - R_Box */
 #define AHT20_CH1_SDA_MASK  (1u << 15)  /* PB15 (0x8000) - R_Box */
 
+#define AHT20_MAX_FAILS     3u
+
 typedef struct {
     uint32_t scl_mask;
     uint32_t sda_mask;
     bool inited;
     bool pending;
     bool valid;
+    uint8_t fail_cnt;
     float temp_c;
     float rh_pct;
 } aht20_ch_t;
 
 static aht20_ch_t s_aht[2] = {
-    { AHT20_CH0_SCL_MASK, AHT20_CH0_SDA_MASK, false, false, false, 0.0f, 0.0f },
-    { AHT20_CH1_SCL_MASK, AHT20_CH1_SDA_MASK, false, false, false, 0.0f, 0.0f },
+    { AHT20_CH0_SCL_MASK, AHT20_CH0_SDA_MASK, false, false, false, 0u, 0.0f, 0.0f },
+    { AHT20_CH1_SCL_MASK, AHT20_CH1_SDA_MASK, false, false, false, 0u, 0.0f, 0.0f },
 };
+
+static void aht20_record_fail(aht20_ch_t *c) {
+    if (c->fail_cnt < AHT20_MAX_FAILS) {
+        c->fail_cnt++;
+    }
+    if (c->fail_cnt >= AHT20_MAX_FAILS) {
+        c->valid = false;
+    }
+}
 
 /* ~4-5 us při 120 MHz -> ~100 kHz I2C */
 static void aht_delay_half(void) {
@@ -315,7 +327,7 @@ static void aht20_step_ch(aht20_ch_t *c) {
         if (!aht_i2c_write(c, AHT20_ADDR_R)) {
             aht_i2c_stop(c);
             c->pending = false;
-            c->valid = false;
+            aht20_record_fail(c);
             return;
         }
         for (uint8_t i = 0; i < 7u; i++) {
@@ -329,9 +341,10 @@ static void aht20_step_ch(aht20_ch_t *c) {
             uint32_t raw_t  = (((uint32_t)buf[3] & 0x0Fu) << 16) | ((uint32_t)buf[4] << 8) | (uint32_t)buf[5];
             c->rh_pct = ((float)raw_rh * 100.0f) / 1048576.0f;
             c->temp_c = (((float)raw_t * 200.0f) / 1048576.0f) - 50.0f;
+            c->fail_cnt = 0u;
             c->valid  = true;
         } else {
-            c->valid = false;
+            aht20_record_fail(c);
         }
         c->pending = false;
     }
@@ -340,7 +353,7 @@ static void aht20_step_ch(aht20_ch_t *c) {
         c->pending = true;
     } else {
         c->inited = false;
-        c->valid = false;
+        aht20_record_fail(c);
     }
 }
 

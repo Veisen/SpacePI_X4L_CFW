@@ -4,8 +4,8 @@
 #include "gd32f30x.h"
 
 /* Pinout Dryer_Pro_V14 */
-#define PIN_PTC_LEFT_MASK   (1u << 10)  /* PA10, aktivní HIGH */
-#define PIN_PTC_RIGHT_MASK  (1u << 9)   /* PA9, aktivní HIGH */
+#define PIN_PTC_LEFT_MASK   (1u << 9)   /* PA9, aktivní HIGH */
+#define PIN_PTC_RIGHT_MASK  (1u << 10)  /* PA10, aktivní HIGH */
 #define PIN_FAN1_MASK       (1u << 0)   /* PB0 */
 #define PIN_FAN2_MASK       (1u << 1)   /* PB1 */
 #define PIN_LCD_SCL_MASK    (1u << 10)  /* PB10 = 0x400 */
@@ -54,7 +54,7 @@
 #define LCD_REFRESH_MS         350u     /* Neblokující refresh */
 
 /* Verze FW a sdílená konfigurace bootloaderu (GD32F303CB: 128KB Flash, 32KB SRAM) */
-#define FW_VERSION_STR      "X4L-1.4.4"
+#define FW_VERSION_STR      "X4L-1.4.7"
 #define APP_BASE_ADDR       0x08002000u   /* +8 KB pro bootloader */
 #define APP_MAX_SIZE        (120u * 1024u)
 #define FLASH_PAGE_SIZE     2048u         /* GD32F303CB má 2KB stránky */

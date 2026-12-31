@@ -53,7 +53,7 @@ class FilamentDryer:
     ) -> None:
         zone_query = self._zone_query(zone)
         z_param = "&" + zone_query if zone_query else ""
-        t = max(30.0, min(70.0, float(target)))
+        t = max(30.0, min(90.0, float(target)))
         m = max(1, min(1440, int(minutes)))
         f = 1 if int(fan) != 0 else 0
 

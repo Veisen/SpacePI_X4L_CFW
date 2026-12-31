@@ -25,7 +25,12 @@ const LANGUAGES={
     calibrationFailed:"Kalibraci se nepodařilo uložit.",
     fault0:"BEZ CHYBY",fault1:"WATCHDOG",fault2:"ČAS VYPRŠEL",fault3:"PŘEHŘÁTÍ",
     fault4:"ČIDLO",fault5:"RH ČAS",fault6:"PŘEDEHŘEV ČAS",fault7:"NETOPÍ",
-    fault8:"TOPÍ STÁLE",faultUnknown:"NEZNÁMÁ CHYBA"
+    fault8:"TOPÍ STÁLE",faultUnknown:"NEZNÁMÁ CHYBA",
+    addProfile:"+ Přidat typ",editProfile:"Upravit profil",newProfile:"Nový profil",edit:"Upravit",del:"Smazat",
+    cancel:"Zrušit",deleteConfirm:"Smazat profil?",presetDeleteFailed:"Profil se nepodařilo smazat.",
+    nameHint:"A–Z, 0–9 (max 6 znaků)",manualControl:"Ruční nastavení",advancedSettings:"Auto-Dry a kalibrace",
+    rhTargetLabel:"Cílová vlhkost (RH)",durationLabel:"Doba sušení",rhFinishShort:"RH ≤",
+    heater:"Topení",lastOneHint:"Musí zůstat aspoň 1 profil",customTemp:"Teplota"
   },
   en:{
     lang:"Language",temperatureUnit:"Temperature unit",dashboard:"Dashboard",setup:"Settings",setupTitle:"Wi-Fi & MQTT setup",
@@ -50,7 +55,12 @@ const LANGUAGES={
     calibrationFailed:"Could not save calibration.",
     fault0:"NO FAULT",fault1:"WATCHDOG",fault2:"TIME EXPIRED",fault3:"OVERTEMP",
     fault4:"SENSOR",fault5:"RH TIMEOUT",fault6:"PREHEAT TIMEOUT",fault7:"NO HEAT",
-    fault8:"HEATER STUCK ON",faultUnknown:"UNKNOWN FAULT"
+    fault8:"HEATER STUCK ON",faultUnknown:"UNKNOWN FAULT",
+    addProfile:"+ Add type",editProfile:"Edit profile",newProfile:"New profile",edit:"Edit",del:"Delete",
+    cancel:"Cancel",deleteConfirm:"Delete profile?",presetDeleteFailed:"Could not delete profile.",
+    nameHint:"A–Z, 0–9 (max 6 chars)",manualControl:"Manual control",advancedSettings:"Auto-Dry & calibration",
+    rhTargetLabel:"Target humidity (RH)",durationLabel:"Duration",rhFinishShort:"RH ≤",
+    heater:"Heater",lastOneHint:"At least 1 profile required",customTemp:"Target"
   },
   de:{
     lang:"Sprache",temperatureUnit:"Temperatureinheit",dashboard:"Übersicht",setup:"Einstellungen",setupTitle:"WLAN- und MQTT-Einrichtung",
@@ -75,7 +85,12 @@ const LANGUAGES={
     calibrationFailed:"Kalibrierung konnte nicht gespeichert werden.",
     fault0:"KEIN FEHLER",fault1:"WATCHDOG",fault2:"ZEIT ABGELAUFEN",fault3:"ÜBERTEMPERATUR",
     fault4:"SENSOR",fault5:"RH-ZEITLIMIT",fault6:"AUFWÄRMZEIT",fault7:"HEIZT NICHT",
-    fault8:"HEIZUNG AN",faultUnknown:"UNBEKANNTER FEHLER"
+    fault8:"HEIZUNG AN",faultUnknown:"UNBEKANNTER FEHLER",
+    addProfile:"+ Typ hinzufügen",editProfile:"Profil bearbeiten",newProfile:"Neues Profil",edit:"Bearbeiten",del:"Löschen",
+    cancel:"Abbrechen",deleteConfirm:"Profil löschen?",presetDeleteFailed:"Profil konnte nicht gelöscht werden.",
+    nameHint:"A–Z, 0–9 (max. 6 Zeichen)",manualControl:"Manuelle Steuerung",advancedSettings:"Auto-Dry & Kalibrierung",
+    rhTargetLabel:"Ziel-Feuchte (RH)",durationLabel:"Dauer",rhFinishShort:"RH ≤",
+    heater:"Heizung",lastOneHint:"Mindestens 1 Profil erforderlich",customTemp:"Temperatur"
   },
   pl:{
     lang:"Język",temperatureUnit:"Jednostka temperatury",dashboard:"Panel",setup:"Ustawienia",setupTitle:"Konfiguracja Wi-Fi i MQTT",
@@ -100,7 +115,12 @@ const LANGUAGES={
     calibrationFailed:"Nie udało się zapisać kalibracji.",
     fault0:"BRAK BŁĘDU",fault1:"WATCHDOG",fault2:"KONIEC CZASU",fault3:"PRZEGRZANIE",
     fault4:"CZUJNIK",fault5:"LIMIT RH",fault6:"LIMIT GRZANIA",fault7:"BRAK GRZANIA",
-    fault8:"GRZAŁKA ON",faultUnknown:"NIEZNANY BŁĄD"
+    fault8:"GRZAŁKA ON",faultUnknown:"NIEZNANY BŁĄD",
+    addProfile:"+ Dodaj typ",editProfile:"Edytuj profil",newProfile:"Nowy profil",edit:"Edytuj",del:"Usuń",
+    cancel:"Anuluj",deleteConfirm:"Usunąć profil?",presetDeleteFailed:"Nie udało się usunąć profilu.",
+    nameHint:"A–Z, 0–9 (maks. 6 znaków)",manualControl:"Sterowanie ręczne",advancedSettings:"Auto-Dry i kalibracja",
+    rhTargetLabel:"Docelowa wilgotność (RH)",durationLabel:"Czas",rhFinishShort:"RH ≤",
+    heater:"Grzałka",lastOneHint:"Wymagany co najmniej 1 profil",customTemp:"Temperatura"
   },
   sk:{
     lang:"Jazyk",temperatureUnit:"Jednotky teploty",dashboard:"Ovládanie",setup:"Nastavenia",setupTitle:"Nastavenie Wi-Fi a MQTT",
@@ -125,7 +145,12 @@ const LANGUAGES={
     calibrationFailed:"Kalibráciu sa nepodarilo uložiť.",
     fault0:"BEZ CHYBY",fault1:"WATCHDOG",fault2:"ČAS VYPRŠAL",fault3:"PREHRIATIE",
     fault4:"SNÍMAČ",fault5:"RH ČAS",fault6:"PREDOHREV ČAS",fault7:"NEKÚRI",
-    fault8:"KÚRI STÁLE",faultUnknown:"NEZNÁMA CHYBA"
+    fault8:"KÚRI STÁLE",faultUnknown:"NEZNÁMA CHYBA",
+    addProfile:"+ Pridať typ",editProfile:"Upraviť profil",newProfile:"Nový profil",edit:"Upraviť",del:"Zmazať",
+    cancel:"Zrušiť",deleteConfirm:"Zmazať profil?",presetDeleteFailed:"Profil sa nepodarilo zmazať.",
+    nameHint:"A–Z, 0–9 (max. 6 znakov)",manualControl:"Ručné ovládanie",advancedSettings:"Auto-Dry a kalibrácia",
+    rhTargetLabel:"Cieľová vlhkosť (RH)",durationLabel:"Doba sušenia",rhFinishShort:"RH ≤",
+    heater:"Kúrenie",lastOneHint:"Musí zostať aspoň 1 profil",customTemp:"Teplota"
   },
   ru:{
     lang:"Язык",temperatureUnit:"Единицы температуры",dashboard:"Панель",setup:"Настройки",setupTitle:"Настройка Wi-Fi и MQTT",
@@ -150,7 +175,12 @@ const LANGUAGES={
     calibrationFailed:"Не удалось сохранить калибровку.",
     fault0:"НЕТ ОШИБКИ",fault1:"WATCHDOG",fault2:"ВРЕМЯ ВЫШЛО",fault3:"ПЕРЕГРЕВ",
     fault4:"ДАТЧИК",fault5:"ЛИМИТ RH",fault6:"ЛИМИТ НАГРЕВА",fault7:"НЕТ НАГРЕВА",
-    fault8:"НАГРЕВ ВКЛ",faultUnknown:"НЕИЗВЕСТНАЯ ОШИБКА"
+    fault8:"НАГРЕВ ВКЛ",faultUnknown:"НЕИЗВЕСТНАЯ ОШИБКА",
+    addProfile:"+ Добавить тип",editProfile:"Изменить профиль",newProfile:"Новый профиль",edit:"Изм.",del:"Удалить",
+    cancel:"Отмена",deleteConfirm:"Удалить профиль?",presetDeleteFailed:"Не удалось удалить профиль.",
+    nameHint:"A–Z, 0–9 (макс. 6 симв.)",manualControl:"Ручное управление",advancedSettings:"Auto-Dry и калибровка",
+    rhTargetLabel:"Целевая влажность (RH)",durationLabel:"Длительность",rhFinishShort:"RH ≤",
+    heater:"Нагрев",lastOneHint:"Нужен хотя бы 1 профиль",customTemp:"Темп."
   },
   fr:{
     lang:"Langue",temperatureUnit:"Unité de température",dashboard:"Tableau de bord",setup:"Réglages",setupTitle:"Configuration Wi-Fi et MQTT",
@@ -175,7 +205,12 @@ const LANGUAGES={
     calibrationFailed:"Impossible d’enregistrer l’étalonnage.",
     fault0:"AUCUNE ERREUR",fault1:"WATCHDOG",fault2:"TEMPS ÉCOULÉ",fault3:"SURCHAUFFE",
     fault4:"CAPTEUR",fault5:"DÉLAI RH",fault6:"DÉLAI CHAUFFE",fault7:"NE CHAUFFE PAS",
-    fault8:"CHAUFFE ACTIVE",faultUnknown:"ERREUR INCONNUE"
+    fault8:"CHAUFFE ACTIVE",faultUnknown:"ERREUR INCONNUE",
+    addProfile:"+ Ajouter type",editProfile:"Modifier le profil",newProfile:"Nouveau profil",edit:"Modifier",del:"Suppr.",
+    cancel:"Annuler",deleteConfirm:"Supprimer le profil ?",presetDeleteFailed:"Impossible de supprimer le profil.",
+    nameHint:"A–Z, 0–9 (max 6 car.)",manualControl:"Contrôle manuel",advancedSettings:"Auto-Dry & étalonnage",
+    rhTargetLabel:"Humidité cible (RH)",durationLabel:"Durée",rhFinishShort:"RH ≤",
+    heater:"Chauffe",lastOneHint:"Au moins 1 profil requis",customTemp:"Cible"
   },
   es:{
     lang:"Idioma",temperatureUnit:"Unidad de temperatura",dashboard:"Panel",setup:"Ajustes",setupTitle:"Configuración de Wi-Fi y MQTT",
@@ -200,7 +235,12 @@ const LANGUAGES={
     calibrationFailed:"No se pudo guardar la calibración.",
     fault0:"SIN FALLO",fault1:"WATCHDOG",fault2:"TIEMPO AGOTADO",fault3:"SOBRETEMPERATURA",
     fault4:"SENSOR",fault5:"LÍMITE RH",fault6:"LÍMITE CALOR",fault7:"NO CALIENTA",
-    fault8:"CALEFACTOR ACTIVO",faultUnknown:"FALLO DESCONOCIDO"
+    fault8:"CALEFACTOR ACTIVO",faultUnknown:"FALLO DESCONOCIDO",
+    addProfile:"+ Añadir tipo",editProfile:"Editar perfil",newProfile:"Nuevo perfil",edit:"Editar",del:"Borrar",
+    cancel:"Cancelar",deleteConfirm:"¿Eliminar perfil?",presetDeleteFailed:"No se pudo eliminar el perfil.",
+    nameHint:"A–Z, 0–9 (máx. 6 car.)",manualControl:"Control manual",advancedSettings:"Auto-Dry y calibración",
+    rhTargetLabel:"Humedad objetivo (RH)",durationLabel:"Duración",rhFinishShort:"RH ≤",
+    heater:"Calefactor",lastOneHint:"Se requiere al menos 1 perfil",customTemp:"Objetivo"
   }
 };
 let currentLanguage="cs";

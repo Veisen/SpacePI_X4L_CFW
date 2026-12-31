@@ -436,7 +436,7 @@ static void pid_tick_2s(pid_zone_t *p, int16_t ntc_dC, int16_t box_dC) {
                 if (p->pid_setpoint < NTC_MAX_LIMIT) {
                     p->pid_setpoint += 100;
                     if (p->pid_setpoint > NTC_MAX_LIMIT) p->pid_setpoint = NTC_MAX_LIMIT;
-                    p->pwm <<= 1;
+                    p->pwm = (p->pwm > 0) ? (p->pwm << 1) : PID_PWM_INIT_S1;
                     p->s1_stalled_flag = 0u;
                     p->s1_cross_cnt = 0u;
                     for (int i = 0; i < 8; i++) p->hist_box[i] = box_dC;
@@ -510,6 +510,7 @@ void safety_init(dryer_state_t *st, uint32_t now_ms) {
         st->z[ch].rh_valid = false;
         st->z[ch].ttl_remaining_s = 0u;
         st->z[ch].ptc_on = false;
+        st->z[ch].ptc_active = false;
         st->z[ch].fan_requested = false;
         st->z[ch].fan_on = false;
         st->z[ch].fault = FAULT_NONE;
@@ -567,15 +568,18 @@ void safety_set_zone(dryer_state_t *st, uint8_t ch, float target_c, uint32_t ttl
         return;
     }
 
+    bool was_active = zone_is_active(st, ch);
+    bool target_changed = fabsf(target_c - z->target_c) > 0.1f;
     z->target_c = target_c;
     z->ttl_remaining_s = (ttl_s > 0u) ? ttl_s : DEFAULT_TTL_S;
     z->fan_requested = fan_on;
-    s_guard[ch].heater_check_active = false;
-    s_guard[ch].heater_off_check_active = false;
+    if (!was_active || target_changed) {
+        s_guard[ch].heater_check_active = false;
+        s_guard[ch].heater_off_check_active = false;
+    }
     if (z->fault == FAULT_TTL_EXPIRED || z->fault == FAULT_WATCHDOG) {
         z->fault = FAULT_NONE;
     }
-    if (z->fault == FAULT_HEATER_NO_RISE) z->fault = FAULT_NONE;
 
     st->last_ping_ms = now_ms;
     st->link_ok = true;
@@ -634,6 +638,7 @@ void safety_stop_zone(dryer_state_t *st, uint8_t ch, fault_code_t reason) {
     z->target_c = 0.0f;
     z->ttl_remaining_s = 0u;
     z->ptc_on = false;
+    z->ptc_active = false;
     z->fan_requested = false;
     z->fault = reason;
     dry_cycle_reset(&st->cycle[ch]);
@@ -779,6 +784,7 @@ void safety_evaluate(dryer_state_t *st, uint32_t now_ms) {
 
         if (z->fault == FAULT_HEATER_STUCK_ON) {
             z->ptc_on = false;
+            z->ptc_active = false;
             (void)fan_update(st, ch, now_ms, false);
             pid_reset(&s_pid[ch]);
             continue;
@@ -788,11 +794,13 @@ void safety_evaluate(dryer_state_t *st, uint32_t now_ms) {
         bool fan_ready = fan_update(st, ch, now_ms, active);
         if (!active) {
             z->ptc_on = false;
+            z->ptc_active = false;
             pid_reset(&s_pid[ch]);
         } else {
             /* A fan lead-in prevents the heater output before airflow is requested. */
             uint32_t on_ms = (uint32_t)s_pid[ch].pwm * 2u;
-            z->ptc_on = fan_ready && on_ms > 0u && win_pos < on_ms;
+            z->ptc_active = fan_ready && on_ms > 0u;
+            z->ptc_on = z->ptc_active && win_pos < on_ms;
         }
 
         fault_code_t guard_fault = heater_guard_check(st, ch, now_ms,

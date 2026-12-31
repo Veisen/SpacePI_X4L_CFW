@@ -129,13 +129,6 @@ int main(void) {
             if (btn & 8u) { /* SET: cykluje editovací položky */
                 edit_mode[active_zone] = (lcd_edit_mode_t)((edit_mode[active_zone] + 1u) % 6u);
                 edit_ms[active_zone]   = now;
-                if (edit_mode[active_zone] == LCD_EDIT_PRESET) {
-                    const dryer_preset_t *preset = &presets[loc_idx[active_zone]];
-                    loc_set[active_zone] = preset->target_c;
-                    loc_dur[active_zone] = preset->duration_s;
-                    loc_rh_finish[active_zone] = preset->rh_finish_enabled;
-                    loc_rh_target[active_zone] = preset->rh_target_pct;
-                }
             }
 
             if (btn & (2u | 4u)) { /* PLUS / MINUS */

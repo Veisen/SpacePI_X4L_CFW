@@ -34,6 +34,7 @@ typedef struct {
     bool rh_valid;
     uint32_t ttl_remaining_s;
     bool ptc_on;
+    bool ptc_active;
     bool fan_requested;
     bool fan_on;
     fault_code_t fault;

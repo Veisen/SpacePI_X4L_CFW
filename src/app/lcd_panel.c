@@ -192,6 +192,8 @@ static bool     s_boot_done   = false;
 static bool     s_driver_ready = false;
 static uint32_t s_last_ms     = 0;
 static uint8_t  s_disp_zone   = 0;
+static uint8_t  s_anim_step   = 0;
+static uint32_t s_anim_ms     = 0;
 static uint8_t  s_frame_buf[LCD_FRAME_LEN];
 static bool     s_unit_f      = false;
 static lcd_language_t s_language = LCD_LANG_CS;
@@ -217,6 +219,8 @@ void lcd_panel_init_start(uint32_t now_ms) {
     s_driver_ready = false;
     s_last_ms   = now_ms;
     s_disp_zone = 0;
+    s_anim_step = 0;
+    s_anim_ms   = now_ms;
     memset(s_frame_buf, 0, sizeof(s_frame_buf));
 }
 
@@ -271,11 +275,14 @@ static uint8_t lcd_encode_label_char(char c) {
         case 'N': return 0x6Au;
         case 'O': return 0xFAu;
         case 'P': return 0xCEu;
+        case 'Q': return 0xECu;
         case 'R': return 0x6Eu;
         case 'S': return 0xBCu;
         case 'T': return 0x8Au;
-        case 'U': return 0x7Au;
+        case 'U':
+        case 'V': return 0x7Au;
         case 'Y': return 0x6Cu;
+        case 'Z': return 0xD6u;
         default: return 0x04u;
     }
 }
@@ -314,7 +321,7 @@ static const char *lcd_rh_set_label(void) {
     switch (s_language) {
         case LCD_LANG_CS:
         case LCD_LANG_SK: return "RH CIL";
-        case LCD_LANG_DE: return "RH SOLL";
+        case LCD_LANG_DE: return "RHSOLL";
         case LCD_LANG_PL:
         case LCD_LANG_RU: return "RH CEL";
         case LCD_LANG_FR: return "RH BUT";
@@ -396,7 +403,7 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
         s_frame_buf[9] = 0x04u;
         s_frame_buf[10] = 0x04u;
     } else if (!(em == LCD_EDIT_RH_TARGET && blink_off) &&
-               !(cycle_active && cycle->phase == DRY_CYCLE_RH_FINISH && ((now_ms / 500u) & 1u))) {
+               !(cycle_active && cycle->phase == DRY_CYCLE_RH_FINISH && ((now_ms / 700u) & 1u))) {
         s_frame_buf[9]  = (uint8_t)(LCD_DIGITS[(rh / 10u) % 10u] | 0x01u);
         s_frame_buf[10] = (uint8_t)(LCD_DIGITS[rh % 10u] | 0x01u);
     }
@@ -422,18 +429,19 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
     }
 
     /* 7dílná animace topení (frame[8] bity 4..7 + frame[13] bity 7, 5, 4) */
-    bool show_heat = z->ptc_on;
-    if (cycle_active && cycle->phase == DRY_CYCLE_PREHEAT && ((now_ms / 300u) & 1u)) {
-        show_heat = false;
-    }
-    if (show_heat) {
-        static uint8_t anim_step = 0u;
-        anim_step = (uint8_t)((anim_step + 1u) % 8u);
-        uint8_t bar = (uint8_t)((1u << anim_step) - 1u); /* 0..0x7F */
+    if (z->ptc_active) {
+        if ((now_ms - s_anim_ms) >= LCD_REFRESH_MS) {
+            s_anim_ms = now_ms;
+            s_anim_step = (uint8_t)((s_anim_step + 1u) % 8u);
+        }
+        uint8_t bar = (uint8_t)((1u << s_anim_step) - 1u); /* 0..0x7F */
         s_frame_buf[8]  |= (uint8_t)((bar & 0x0Fu) << 4);
         s_frame_buf[13] |= (uint8_t)(((bar >> 4) & 1u) << 7);
         s_frame_buf[13] |= (uint8_t)(((bar >> 5) & 1u) << 5);
         s_frame_buf[13] |= (uint8_t)(((bar >> 6) & 1u) << 4);
+    } else {
+        s_anim_step = 0u;
+        s_anim_ms = now_ms;
     }
 
     /* Název filamentu do bajtů [14..19] (při editaci presetu bliká) */
@@ -442,9 +450,7 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
     } else if (cycle_active && cycle->phase == DRY_CYCLE_PREHEAT) {
         lcd_encode_text(s_frame_buf, lcd_preheat_label());
     } else if (em == LCD_EDIT_PRESET && !blink_off) {
-        for (uint8_t i = 0u; i < PRESET_LABEL_MAX; i++) {
-            s_frame_buf[14u + i] = lcd_encode_label_char(s_preview_label[s_disp_zone][i]);
-        }
+        lcd_encode_text(s_frame_buf, s_preview_label[s_disp_zone]);
     } else if (em == LCD_EDIT_RH_FINISH) {
         const uint8_t *label = s_preview_rh_finish[s_disp_zone]
                                ? LCD_RH_ON_LABEL : LCD_RH_OFF_LABEL;
