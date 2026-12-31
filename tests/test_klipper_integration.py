@@ -301,12 +301,18 @@ class HttpDryerStatusTests(unittest.TestCase):
         heater = HttpDryerHeater.__new__(HttpDryerHeater)
         heater.printer = FakePrinter()
         heater.pin_section = "output_pin dryer_l_time"
+        heater.heater_section = "heater_generic dryer_l"
         heater.max_hours = 12.0
+        heater.min_temp = 0.0
+        heater.max_temp = 70.0
         heater._register_pin_config()
 
         self.assertEqual(cfg.access_tracking[("output_pin dryer_l_time", "pwm")], True)
         self.assertEqual(cfg.access_tracking[("output_pin dryer_l_time", "scale")], 12.0)
+        self.assertEqual(cfg.access_tracking[("heater_generic dryer_l", "min_temp")], 0.0)
+        self.assertEqual(cfg.access_tracking[("heater_generic dryer_l", "max_temp")], 70.0)
         self.assertEqual(cfg.status_settings["output_pin dryer_l_time"]["pwm"], True)
+        self.assertEqual(cfg.status_settings["heater_generic dryer_l"]["max_temp"], 70.0)
         self.assertEqual(cfg.status_raw_config["output_pin dryer_l_time"]["pwm"], "True")
 
 

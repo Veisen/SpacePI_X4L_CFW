@@ -84,13 +84,18 @@ class HttpDryerHeater:
         self._last_success_time = None
         self._optimistic_until = 0.0
 
-        # 1) Registrace do Klipper heaters -> panel Teploty v Mainsailu
+        # 1) Registrace jako heater_generic -> Mainsail zobrazí i editovatelné pole cílové teploty
+        self.heater_section = f"heater_generic {self.short_name}"
         pheaters = self.printer.load_object(config, "heaters")
         if self.short_name in pheaters.heaters:
             raise config.error("Heater %s already registered" % (self.short_name,))
         pheaters.heaters[self.short_name] = self
-        pheaters.available_heaters.append(self.full_name)
-        pheaters.register_sensor(config, self)
+        if self.heater_section not in pheaters.available_heaters:
+            pheaters.available_heaters.append(self.heater_section)
+        if hasattr(pheaters, "available_sensors") and self.heater_section not in pheaters.available_sensors:
+            pheaters.available_sensors.append(self.heater_section)
+        self.printer.add_object(self.full_name, self)
+        self.printer.add_object(self.heater_section, self)
 
         # Mainsail attaches the AHT20 humidity value to the matching heater row.
         self.printer.add_object(
@@ -133,15 +138,25 @@ class HttpDryerHeater:
         if hasattr(configfile, "access_tracking"):
             configfile.access_tracking[(self.pin_section, "pwm")] = True
             configfile.access_tracking[(self.pin_section, "scale")] = float(self.max_hours)
+            configfile.access_tracking[(self.heater_section, "min_temp")] = float(self.min_temp)
+            configfile.access_tracking[(self.heater_section, "max_temp")] = float(self.max_temp)
         if hasattr(configfile, "status_settings"):
             configfile.status_settings[self.pin_section] = {
                 "pwm": True,
                 "scale": float(self.max_hours),
             }
+            configfile.status_settings[self.heater_section] = {
+                "min_temp": float(self.min_temp),
+                "max_temp": float(self.max_temp),
+            }
         if hasattr(configfile, "status_raw_config"):
             configfile.status_raw_config[self.pin_section] = {
                 "pwm": "True",
                 "scale": str(self.max_hours),
+            }
+            configfile.status_raw_config[self.heater_section] = {
+                "min_temp": str(self.min_temp),
+                "max_temp": str(self.max_temp),
             }
 
     def _on_ready(self):
