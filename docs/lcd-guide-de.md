@@ -2,7 +2,7 @@
 
 **Sprachen:** [English](lcd-guide-en.md) | [Čeština](lcd-guide-cs.md) | Deutsch | [Polski](lcd-guide-pl.md)
 
-Diese Anleitung beschreibt die Tasten und das Segment-LCD des **Space Pi X4L** (geprüft für Firmware `X4L-1.4.15`). Für die lokale Bedienung wird kein ESP32 benötigt; bei aktiver Verbindung synchronisiert er Sprache, Temperatureinheit, Profile, Kalibrierung und RH-Pausen-Einstellungen.
+Diese Anleitung beschreibt die Tasten und das Segment-LCD des **Space Pi X4L** (geprüft für Firmware `X4L-1.4.16`). Für die lokale Bedienung wird kein ESP32 benötigt — Sprache, Temperatureinheit, RH-Pausen-Einstellungen und bis zu 12 Profile werden in der reservierten letzten 2-KB-Flash-Seite des GD32 (`0x0801F800`, außerhalb von OTA) gespeichert.
 
 Vor dem Öffnen immer den Netzstecker ziehen.
 
@@ -10,7 +10,7 @@ Vor dem Öffnen immer den Netzstecker ziehen.
 
 | Taste | Kurzer Druck | Langer Druck |
 | --- | --- | --- |
-| `L/R` (`PA2`) | Wechselt zwischen linker (`L`) und rechter (`R`) Kammer. Beendet eine laufende Bearbeitung der vorherigen Kammer. | — |
+| `L/R` (`PA2`) | Wechselt zwischen linker (`L`) und rechter (`R`) Kammer. Beendet eine laufende Bearbeitung der vorherigen Kammer. | Mindestens **1,5 s** halten für das Systemmenü **Einheit (`UnIt C`/`UnIt F`)** und **Sprache (`LG CS`/`EN`/`DE`/`PL`/`SLO`/`RU`/`FR`/`ES`)**. `SET` wechselt, `+`/`−` ändert. Wird im GD32-Flash gespeichert (und mit ESP32 synchronisiert). |
 | `+` (`PA4`) | Erhöht den aktiven Wert. Startet vom Hauptbildschirm die Temperaturbearbeitung. | — |
 | `−` (`PA3`) | Verringert den aktiven Wert. Startet vom Hauptbildschirm die Temperaturbearbeitung. | — |
 | `SET` / Zahnrad (`PA5`) | Wechselt zum nächsten Bearbeitungspunkt. | Mindestens **1,5 s** halten, um die gewählte Kammer zu starten oder zu stoppen. |

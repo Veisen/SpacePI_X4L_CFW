@@ -2,7 +2,7 @@
 
 **Languages:** English | [Čeština](lcd-guide-cs.md) | [Deutsch](lcd-guide-de.md) | [Polski](lcd-guide-pl.md)
 
-This guide describes the front-panel buttons and segment LCD on the **Space Pi X4L**, verified against firmware `X4L-1.4.15`. The ESP32 is not required for local operation; when connected, it syncs language, temperature units, filament profiles, calibration offsets, and RH hold settings.
+This guide describes the front-panel buttons and segment LCD on the **Space Pi X4L**, verified against firmware `X4L-1.4.16`. The ESP32 is not required for local operation — language, temperature units, RH hold settings, and up to 12 profiles are persisted in the reserved last 2 KB Flash page of the GD32 (`0x0801F800`, outside the OTA region).
 
 Always disconnect the dryer from mains before opening it.
 
@@ -10,7 +10,7 @@ Always disconnect the dryer from mains before opening it.
 
 | Button | Short press | Long press |
 | --- | --- | --- |
-| `L/R` (`PA2`) | Switches between the left (`L`) and right (`R`) chamber. Cancels editing on the previous chamber if active. | — |
+| `L/R` (`PA2`) | Switches between the left (`L`) and right (`R`) chamber. Cancels editing on the previous chamber if active. | Hold for at least **1.5 s** to open the system menu for **units (`UnIt C` / `UnIt F`)** and **language (`LG CS`, `LG EN`, `LG DE`, `LG PL`, `LG SLO`, `LG RU`, `LG FR`, `LG ES`)**. Press `SET` to switch items, `+`/`−` to change. Saved to GD32 Flash (and synced to ESP32 when connected). |
 | `+` (`PA4`) | Increases the active value. Starts temperature editing from the main screen. | — |
 | `−` (`PA3`) | Decreases the active value. Starts temperature editing from the main screen. | — |
 | `SET` / gear (`PA5`) | Cycles to the next editable item. | Hold for at least **1.5 s** to start or stop the selected chamber. |

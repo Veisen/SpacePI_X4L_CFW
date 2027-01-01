@@ -10,7 +10,7 @@
 
 #define BOOT_BAUDRATE       115200u
 #define APP_BASE_ADDR       0x08002000u
-#define APP_MAX_SIZE        (120u * 1024u)
+#define APP_MAX_SIZE        (118u * 1024u) /* Poslední 2KB stránka vyhrazena pro NV config */
 #define FLASH_PAGE_SIZE     2048u         /* GD32F303CB = 2KB stránky */
 #define BOOT_MAGIC_ADDR     0x20007FF0u   /* Konec 32KB SRAM */
 #define BOOT_MAGIC_VALUE    0xB007C0DEu

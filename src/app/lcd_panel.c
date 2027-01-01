@@ -221,6 +221,10 @@ void lcd_panel_set_language(lcd_language_t language) {
     s_last_ms = 0;
 }
 
+lcd_language_t lcd_panel_get_language(void) {
+    return s_language;
+}
+
 void lcd_panel_init_start(uint32_t now_ms) {
     s_boot_idx  = 0;
     s_boot_done = false;
@@ -308,6 +312,20 @@ static void lcd_encode_text(uint8_t *frame, const char *text) {
         frame[14u + i] = text[i] == ' ' ? 0u : lcd_encode_label_char(text[i]);
     }
     for (; i < PRESET_LABEL_MAX; i++) frame[14u + i] = 0u;
+}
+
+static const char *lcd_lang_code_label(void) {
+    switch (s_language) {
+        case LCD_LANG_CS: return "LG CS";
+        case LCD_LANG_EN: return "LG EN";
+        case LCD_LANG_DE: return "LG DE";
+        case LCD_LANG_PL: return "LG PL";
+        case LCD_LANG_SK: return "LG SLO";
+        case LCD_LANG_RU: return "LG RU";
+        case LCD_LANG_FR: return "LG FR";
+        case LCD_LANG_ES: return "LG ES";
+        default:          return "LG CS";
+    }
 }
 
 static const char *lcd_sensor_label(void) {
@@ -525,6 +543,10 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
         const uint8_t *label = s_preview_continuous[s_disp_zone]
                                ? LCD_CONT_ON_LABEL : LCD_CONT_OFF_LABEL;
         memcpy(&s_frame_buf[14], label, 6u);
+    } else if (em == LCD_EDIT_UNIT) {
+        lcd_encode_text(s_frame_buf, s_unit_f ? "UNIT F" : "UNIT C");
+    } else if (em == LCD_EDIT_LANG) {
+        lcd_encode_text(s_frame_buf, lcd_lang_code_label());
     } else if (cycle_active && cycle->phase == DRY_CYCLE_HOLD) {
         lcd_encode_text(s_frame_buf, lcd_hold_label());
     } else if (cycle_active && cycle->source == DRY_SOURCE_PRINT) {

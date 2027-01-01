@@ -392,12 +392,14 @@ bool hw_aht20_get_ch(uint8_t ch, float *temp_c, float *rh_pct) {
 #define BTN_MINUS       4u   /* PA3 */
 #define BTN_SET         8u   /* PA5 */
 #define BTN_START_LONG  16u  /* PA5 dlouhý stisk >= 1500 ms */
+#define BTN_LR_LONG     32u  /* PA2 dlouhý stisk >= 1500 ms */
 
 uint8_t hw_buttons_poll(uint32_t now_ms) {
     static const uint32_t masks[4] = { GPIO_PIN_2, GPIO_PIN_4, GPIO_PIN_3, GPIO_PIN_5 };
     static const uint8_t  codes[4] = { BTN_LR_SHORT, BTN_PLUS, BTN_MINUS, BTN_SET };
     static bool     down[4]       = { false, false, false, false };
     static uint32_t press_ms[4]   = { 0, 0, 0, 0 };
+    static bool     pa2_long_sent = false;
     static bool     pa5_long_sent = false;
 
     uint8_t ev = BTN_NONE;
@@ -409,8 +411,14 @@ uint8_t hw_buttons_poll(uint32_t now_ms) {
         if (pressed && !down[i]) {
             down[i] = true;
             press_ms[i] = now_ms;
+            if (i == 0u) pa2_long_sent = false;
             if (i == 3u) pa5_long_sent = false;
         } else if (pressed && down[i]) {
+            if (i == 0u && !pa2_long_sent &&
+                (now_ms - press_ms[0]) >= 1500u) {
+                pa2_long_sent = true;
+                ev |= BTN_LR_LONG;
+            }
             if (i == 3u && !pa5_long_sent &&
                 (now_ms - press_ms[3]) >= 1500u) {
                 pa5_long_sent = true;
@@ -420,7 +428,7 @@ uint8_t hw_buttons_poll(uint32_t now_ms) {
             down[i] = false;
             if ((now_ms - press_ms[i]) >= 25u) {
                 if (i == 0u) {
-                    ev |= BTN_LR_SHORT;
+                    if (!pa2_long_sent) ev |= BTN_LR_SHORT;
                 } else if (i == 3u) {
                     if (!pa5_long_sent) ev |= BTN_SET;
                 } else {

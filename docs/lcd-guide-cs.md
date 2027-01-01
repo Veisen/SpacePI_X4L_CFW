@@ -2,7 +2,7 @@
 
 **Jazyky:** [English](lcd-guide-en.md) | Čeština | [Deutsch](lcd-guide-de.md) | [Polski](lcd-guide-pl.md)
 
-Tento návod popisuje tlačítka na panelu **Space Pi X4L** a údaje na segmentovém LCD přesně podle aktuálního firmwaru (`X4L-1.4.15`). ESP32 není pro místní ovládání nutný; pokud je připojený, průběžně synchronizuje jazyk, jednotku teploty, profily, kalibraci i nastavení RH pauzy.
+Tento návod popisuje tlačítka na panelu **Space Pi X4L** a údaje na segmentovém LCD přesně podle aktuálního firmwaru (`X4L-1.4.16`). ESP32 není pro místní ovládání nutný — jazyk, jednotky teploty, nastavení RH pauzy i až 12 profilů se ukládají do vyhrazené poslední 2KB stránky Flash paměti GD32 (`0x0801F800`, mimo oblast OTA aktualizací).
 
 Před otevřením sušičky ji vždy odpoj ze síťového napájení.
 
@@ -10,7 +10,7 @@ Před otevřením sušičky ji vždy odpoj ze síťového napájení.
 
 | Tlačítko | Krátký stisk | Dlouhý stisk |
 | --- | --- | --- |
-| `L/R` (`PA2`) | Přepne vybranou komoru mezi levou (`L`) a pravou (`R`). Pokud právě upravuješ hodnotu, úprava se na původní komoře ukončí. | — |
+| `L/R` (`PA2`) | Přepne vybranou komoru mezi levou (`L`) a pravou (`R`). Pokud právě upravuješ hodnotu, úprava se na původní komoře ukončí. | Podržením alespoň **1,5 s** otevře systémové menu pro **jednotky (`UnIt C` / `UnIt F`)** a **jazyk (`LG CS`, `LG EN`, `LG DE`, `LG PL`, `LG SLO`, `LG RU`, `LG FR`, `LG ES`)**. Krátkým stiskem `SET` přepneš mezi jednotkou a jazykem, `+`/`−` mění hodnotu. Změna se uloží do Flash GD32 (a při připojení i do ESP32). |
 | `+` (`PA4`) | Zvýší upravovanou hodnotu. Na běžné obrazovce spustí úpravu teploty. | — |
 | `−` (`PA3`) | Sníží upravovanou hodnotu. Na běžné obrazovce spustí úpravu teploty. | — |
 | `SET` / ozubené kolo (`PA5`) | Posune se na další položku k úpravě. | Podržením alespoň **1,5 s** spustí nebo zastaví vybranou komoru. |

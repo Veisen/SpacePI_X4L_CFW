@@ -56,9 +56,10 @@
 #define LCD_REFRESH_MS         350u     /* Neblokující refresh */
 
 /* Verze FW a sdílená konfigurace bootloaderu (GD32F303CB: 128KB Flash, 32KB SRAM) */
-#define FW_VERSION_STR      "X4L-1.4.15"
+#define FW_VERSION_STR      "X4L-1.4.16"
 #define APP_BASE_ADDR       0x08002000u   /* +8 KB pro bootloader */
-#define APP_MAX_SIZE        (120u * 1024u)
+#define APP_MAX_SIZE        (118u * 1024u)
+#define CFG_FLASH_ADDR      0x0801F800u   /* Poslední 2KB stránka Flash (mimo OTA) */
 #define FLASH_PAGE_SIZE     2048u         /* GD32F303CB má 2KB stránky */
 #define BOOT_MAGIC_ADDR     0x20007FF0u   /* Konec 32KB SRAM */
 #define BOOT_MAGIC_VALUE    0xB007C0DEu

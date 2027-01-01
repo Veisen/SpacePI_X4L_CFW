@@ -1,9 +1,29 @@
 #include <stdio.h>
+#include <string.h>
 #include "dryer_config.h"
 #include "safety.h"
 #include "sensors.h"
 #include "lcd_panel.h"
 #include "proto_uart.h"
+#include "nv_store.h"
+
+static const char *const LANG_CODES[8] = {
+    "cs", "en", "de", "pl", "sk", "ru", "fr", "es"
+};
+
+static void flush_nv_store(const dryer_preset_t presets[PRESET_MAX_COUNT],
+                           uint8_t preset_count) {
+    nv_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.language = (uint8_t)lcd_panel_get_language();
+    cfg.unit_f = lcd_panel_is_fahrenheit() ? 1u : 0u;
+    cfg.preset_count = preset_count;
+    safety_get_rh_hold_cfg(&cfg.rh_pause_s, &cfg.rh_hyst_pct, &cfg.rh_resume_s);
+    memcpy(cfg.presets, presets, sizeof(cfg.presets));
+    if (nv_store_save(&cfg)) {
+        nv_store_clear_dirty();
+    }
+}
 
 extern void hw_init(void);
 extern uint32_t millis_now(void);
@@ -55,11 +75,27 @@ int main(void) {
     uint32_t now = millis_now();
     safety_init(&state, now);
     dryer_presets_init(presets, &preset_count);
+    {
+        nv_config_t saved;
+        if (nv_store_load(&saved)) {
+            lcd_panel_set_language((lcd_language_t)saved.language);
+            lcd_panel_set_fahrenheit(saved.unit_f != 0u);
+            (void)safety_set_rh_hold_cfg(saved.rh_pause_s, saved.rh_hyst_pct, saved.rh_resume_s);
+            preset_count = saved.preset_count;
+            memcpy(presets, saved.presets, sizeof(saved.presets));
+            for (uint8_t i = 0u; i < 2u; i++) {
+                loc_set[i] = presets[0].target_c;
+                loc_dur[i] = presets[0].duration_s;
+                loc_rh_finish[i] = presets[0].rh_finish_enabled;
+                loc_rh_target[i] = presets[0].rh_target_pct;
+                loc_continuous[i] = presets[0].keep_dry;
+            }
+        }
+    }
     lcd_panel_init_start(now);
 
     uint32_t last_1s = now;
     uint8_t active_zone = 0u;
-    bool link_was_up = false;
     bool prev_standby = false;
     uint8_t standby_sensor_div = 0u;
     if (!hw_watchdog_init()) {
@@ -84,22 +120,6 @@ int main(void) {
             proto_uart_feed_line(line, &state, now, presets, &preset_count);
         }
 
-        if (state.link_ok) {
-            link_was_up = true;
-        } else if (link_was_up) {
-            dryer_presets_init(presets, &preset_count);
-            loc_idx[0] = 0u;
-            loc_idx[1] = 0u;
-            for (uint8_t i = 0u; i < 2u; i++) {
-                loc_set[i] = presets[0].target_c;
-                loc_dur[i] = presets[0].duration_s;
-                loc_rh_finish[i] = presets[0].rh_finish_enabled;
-                loc_rh_target[i] = presets[0].rh_target_pct;
-                loc_continuous[i] = presets[0].keep_dry;
-                loc_source[i] = DRY_SOURCE_PRESET;
-            }
-            link_was_up = false;
-        }
         for (uint8_t i = 0u; i < 2u; i++) {
             if (loc_idx[i] >= preset_count) loc_idx[i] = 0u;
         }
@@ -145,8 +165,21 @@ int main(void) {
                 }
             }
 
+            if (btn & 32u) { /* Dlouhý PA2 (L/R >= 1.5 s): systémové menu UNIT / LANG */
+                edit_mode[active_zone] = (edit_mode[active_zone] == LCD_EDIT_UNIT ||
+                                          edit_mode[active_zone] == LCD_EDIT_LANG)
+                                         ? LCD_EDIT_NONE : LCD_EDIT_UNIT;
+                edit_ms[active_zone] = now;
+            }
+
             if (btn & 8u) { /* SET: cykluje editovací položky */
-                edit_mode[active_zone] = (lcd_edit_mode_t)((edit_mode[active_zone] + 1u) % 7u);
+                if (edit_mode[active_zone] == LCD_EDIT_UNIT) {
+                    edit_mode[active_zone] = LCD_EDIT_LANG;
+                } else if (edit_mode[active_zone] == LCD_EDIT_LANG) {
+                    edit_mode[active_zone] = LCD_EDIT_NONE;
+                } else {
+                    edit_mode[active_zone] = (lcd_edit_mode_t)((edit_mode[active_zone] + 1u) % 7u);
+                }
                 edit_ms[active_zone]   = now;
             }
 
@@ -195,10 +228,29 @@ int main(void) {
                 } else if (edit_mode[active_zone] == LCD_EDIT_CONTINUOUS) {
                     loc_continuous[active_zone] = (dir > 0);
                     if (loc_continuous[active_zone]) loc_rh_finish[active_zone] = true;
+                } else if (edit_mode[active_zone] == LCD_EDIT_UNIT) {
+                    bool f = !lcd_panel_is_fahrenheit();
+                    lcd_panel_set_fahrenheit(f);
+                    nv_store_mark_dirty(now);
+                    if (state.link_ok) {
+                        uart0_send_line(f ? "BTN UNIT F\n" : "BTN UNIT C\n");
+                    }
+                } else if (edit_mode[active_zone] == LCD_EDIT_LANG) {
+                    int nl = (int)lcd_panel_get_language() + dir;
+                    if (nl < 0) nl = 7;
+                    if (nl > 7) nl = 0;
+                    lcd_panel_set_language((lcd_language_t)nl);
+                    nv_store_mark_dirty(now);
+                    if (state.link_ok) {
+                        char lcmd[20];
+                        snprintf(lcmd, sizeof(lcmd), "BTN LANG %s\n", LANG_CODES[nl]);
+                        uart0_send_line(lcmd);
+                    }
                 }
 
-                /* Pokud komora už běží, propis změnu hned (do ESP32 nebo lokálně) */
-                if (running) {
+                /* Pokud komora už běží a neupravujeme systémové menu, propis změnu */
+                if (running && edit_mode[active_zone] != LCD_EDIT_UNIT &&
+                    edit_mode[active_zone] != LCD_EDIT_LANG) {
                     if (state.link_ok) {
                         send_btn_apply(active_zone, loc_set[active_zone], loc_dur[active_zone],
                                        loc_rh_finish[active_zone], loc_rh_target[active_zone],
@@ -257,6 +309,10 @@ int main(void) {
                                    loc_continuous[i],
                                    presets[loc_idx[i]].label);
             }
+        }
+
+        if (nv_store_should_flush(now)) {
+            flush_nv_store(presets, preset_count);
         }
 
         if ((now - last_1s) >= 1000u) {

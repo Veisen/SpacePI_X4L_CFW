@@ -9,7 +9,9 @@ typedef enum {
     LCD_EDIT_PRESET = 3,
     LCD_EDIT_RH_FINISH = 4,
     LCD_EDIT_RH_TARGET = 5,
-    LCD_EDIT_CONTINUOUS = 6
+    LCD_EDIT_CONTINUOUS = 6,
+    LCD_EDIT_UNIT = 7,
+    LCD_EDIT_LANG = 8
 } lcd_edit_mode_t;
 
 typedef enum {
@@ -35,3 +37,4 @@ void lcd_panel_select_zone(uint8_t zone, uint32_t now_ms);
 void lcd_panel_set_fahrenheit(bool en);
 bool lcd_panel_is_fahrenheit(void);
 void lcd_panel_set_language(lcd_language_t language);
+lcd_language_t lcd_panel_get_language(void);

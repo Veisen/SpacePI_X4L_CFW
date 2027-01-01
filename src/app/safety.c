@@ -656,6 +656,13 @@ bool safety_set_rh_hold_cfg(uint32_t pause_stable_s, float hysteresis_pct,
     return true;
 }
 
+void safety_get_rh_hold_cfg(uint32_t *pause_stable_s, float *hysteresis_pct,
+                            uint32_t *resume_stable_s) {
+    if (pause_stable_s != NULL) *pause_stable_s = s_rh_pause_stable_s;
+    if (hysteresis_pct != NULL) *hysteresis_pct = s_rh_hold_hyst_pct;
+    if (resume_stable_s != NULL) *resume_stable_s = s_rh_resume_stable_s;
+}
+
 void safety_set_standby(dryer_state_t *st, bool en) {
     if (en) {
         safety_stop_all(st, FAULT_NONE);

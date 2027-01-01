@@ -93,6 +93,8 @@ void safety_set_cycle_source(dryer_state_t *st, uint8_t ch, dry_cycle_source_t s
 void safety_set_cycle_continuous(dryer_state_t *st, uint8_t ch, bool continuous);
 bool safety_set_rh_hold_cfg(uint32_t pause_stable_s, float hysteresis_pct,
                             uint32_t resume_stable_s);
+void safety_get_rh_hold_cfg(uint32_t *pause_stable_s, float *hysteresis_pct,
+                            uint32_t *resume_stable_s);
 void safety_set_zone(dryer_state_t *st, uint8_t ch, float target_c, uint32_t ttl_s, bool fan_on, uint32_t now_ms);
 void safety_stop_zone(dryer_state_t *st, uint8_t ch, fault_code_t reason);
 void safety_stop_all(dryer_state_t *st, fault_code_t reason);

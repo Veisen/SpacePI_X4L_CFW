@@ -16,7 +16,7 @@
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.4.15";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.16";
 
 enum DrySource : uint8_t {
     DRY_SRC_PRESET = 0u,
@@ -1142,6 +1142,27 @@ static void handle_gd32_btn(const char *line) {
 
     if (sscanf(line, "BTN STOP %u", &ch) == 1 && ch < 2u) {
         stop_zone((uint8_t)ch);
+        return;
+    }
+
+    if (strncmp(line, "BTN UNIT ", 9) == 0) {
+        bool f = (line[9] == 'F' || line[9] == 'f');
+        if (g_cfg.fahrenheit != f) {
+            g_cfg.fahrenheit = f;
+            save_config(g_cfg);
+            g_pub_dirty = true;
+        }
+        return;
+    }
+
+    if (strncmp(line, "BTN LANG ", 9) == 0) {
+        String lang = String(line + 9);
+        lang.trim();
+        if (language_supported(lang) && g_cfg.language != lang) {
+            g_cfg.language = lang;
+            save_config(g_cfg);
+            g_pub_dirty = true;
+        }
         return;
     }
 }

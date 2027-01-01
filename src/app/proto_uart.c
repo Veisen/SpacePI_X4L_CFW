@@ -1,6 +1,7 @@
 #include "proto_uart.h"
 #include "dryer_config.h"
 #include "lcd_panel.h"
+#include "nv_store.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -71,6 +72,7 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
         unsigned int count = 0u;
         if (sscanf(line + 5, "%u", &count) == 1 && count <= UINT8_MAX &&
             dryer_presets_set_count(preset_count, (uint8_t)count)) {
+            nv_store_mark_dirty(now_ms);
             uart0_send_line("OK PCNT\n");
         } else {
             uart0_send_line("ERR PCNT\n");
@@ -91,6 +93,7 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
             dryer_preset_set(presets, (uint8_t)index, label, target,
                              (uint32_t)duration_s, rh_finish != 0u, rh_target,
                              keep_dry != 0u)) {
+            nv_store_mark_dirty(now_ms);
             uart0_send_line("OK PSET\n");
         } else {
             uart0_send_line("ERR PSET\n");
@@ -103,6 +106,7 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
         float hyst_pct = 0.0f;
         if (sscanf(line + 6, "%lu %f %lu", &pause_s, &hyst_pct, &resume_s) == 3 &&
             safety_set_rh_hold_cfg((uint32_t)pause_s, hyst_pct, (uint32_t)resume_s)) {
+            nv_store_mark_dirty(now_ms);
             uart0_send_line("OK RHCFG\n");
         } else {
             uart0_send_line("ERR RHCFG\n");
@@ -147,9 +151,11 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
     if (strncmp(line, "UNIT ", 5) == 0) {
         if (line[5] == 'F' || line[5] == 'f') {
             lcd_panel_set_fahrenheit(true);
+            nv_store_mark_dirty(now_ms);
             uart0_send_line("OK UNIT F\n");
         } else {
             lcd_panel_set_fahrenheit(false);
+            nv_store_mark_dirty(now_ms);
             uart0_send_line("OK UNIT C\n");
         }
         return;
@@ -170,6 +176,7 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
             return;
         }
         lcd_panel_set_language(language);
+        nv_store_mark_dirty(now_ms);
         uart0_send_line("OK LANG\n");
         return;
     }

@@ -2,7 +2,7 @@
 
 **Języki:** [English](lcd-guide-en.md) | [Čeština](lcd-guide-cs.md) | [Deutsch](lcd-guide-de.md) | Polski
 
-Ten poradnik opisuje przyciski oraz wyświetlacz LCD suszarki **Space Pi X4L** zgodnie z firmware `X4L-1.4.15`. Do obsługi lokalnej nie jest wymagany ESP32; po podłączeniu synchronizuje on język, jednostkę temperatury, profile, kalibrację i ustawienia pauzy RH.
+Ten poradnik opisuje przyciski oraz wyświetlacz LCD suszarki **Space Pi X4L** zgodnie z firmware `X4L-1.4.16`. Do obsługi lokalnej nie jest wymagany ESP32 — język, jednostka temperatury, ustawienia pauzy RH oraz do 12 profili zapisują się w ostatniej zarezerwowanej stronie Flash 2 KB układu GD32 (`0x0801F800`, poza obszarem OTA).
 
 Przed otwarciem suszarki zawsze odłącz ją od sieci 230 V.
 
@@ -10,7 +10,7 @@ Przed otwarciem suszarki zawsze odłącz ją od sieci 230 V.
 
 | Przycisk | Krótkie naciśnięcie | Długie naciśnięcie |
 | --- | --- | --- |
-| `L/R` (`PA2`) | Przełącza wybraną komorę między lewą (`L`) a prawą (`R`). Przerywa edycję poprzedniej komory. | — |
+| `L/R` (`PA2`) | Przełącza wybraną komorę między lewą (`L`) a prawą (`R`). Przerywa edycję poprzedniej komory. | Przytrzymaj **1,5 s**, aby otworzyć menu systemowe **jednostek (`UnIt C`/`UnIt F`)** i **języka (`LG CS`/`EN`/`DE`/`PL`/`SLO`/`RU`/`FR`/`ES`)**. `SET` przełącza, `+`/`−` zmienia. Zapisywane we Flash GD32 (i synchronizowane z ESP32). |
 | `+` (`PA4`) | Zwiększa edytowaną wartość. Z ekranu głównego uruchamia edycję temperatury. | — |
 | `−` (`PA3`) | Zmniejsza edytowaną wartość. Z ekranu głównego uruchamia edycję temperatury. | — |
 | `SET` / koło zębate (`PA5`) | Przechodzi do kolejnego ustawienia. | Przytrzymanie przez co najmniej **1,5 s** uruchamia lub zatrzymuje komorę. |
