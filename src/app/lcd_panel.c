@@ -40,6 +40,12 @@ static const uint8_t LCD_RH_OFF_LABEL[6] = {
 static const uint8_t LCD_RH_ON_LABEL[6] = {
     0x06u, 0x6Eu, 0x04u, 0xFAu, 0x26u, 0x00u /* rH-On  */
 };
+static const uint8_t LCD_CONT_OFF_LABEL[6] = {
+    0x9Au, 0x26u, 0x04u, 0xFAu, 0x8Eu, 0x8Eu /* Cn-OFF */
+};
+static const uint8_t LCD_CONT_ON_LABEL[6] = {
+    0x9Au, 0x26u, 0x04u, 0xFAu, 0x26u, 0x00u /* Cn-On  */
+};
 static uint8_t lcd_pick_filament(float target_c) {
     if (target_c <= 52.0f) return 0u; /* PLA  (50 °C) */
     if (target_c <= 60.0f) return 8u; /* TPU  (60 °C) */
@@ -238,17 +244,20 @@ static float           s_preview_t[2]   = { 50.0f, 50.0f };
 static uint32_t        s_preview_dur[2] = { 4u * 3600u, 4u * 3600u };
 static bool            s_preview_rh_finish[2] = { false, false };
 static float           s_preview_rh_target[2] = { RH_FINISH_DEFAULT_PCT, RH_FINISH_DEFAULT_PCT };
+static bool            s_preview_continuous[2] = { false, false };
 static char            s_preview_label[2][PRESET_LABEL_MAX + 1u] = { "PLA", "PLA" };
 
 void lcd_panel_set_edit(uint8_t ch, lcd_edit_mode_t mode, float preview_temp_c,
                         uint32_t preview_dur_s, bool rh_finish_enabled,
-                        float rh_target_pct, const char *preview_label) {
+                        float rh_target_pct, bool continuous,
+                        const char *preview_label) {
     if (ch >= 2u) return;
     s_edit_mode[ch]   = mode;
     s_preview_t[ch]   = preview_temp_c;
     s_preview_dur[ch] = preview_dur_s;
     s_preview_rh_finish[ch] = rh_finish_enabled;
     s_preview_rh_target[ch] = rh_target_pct;
+    s_preview_continuous[ch] = continuous;
     memset(s_preview_label[ch], 0, sizeof(s_preview_label[ch]));
     if (preview_label != NULL) {
         size_t i = 0u;
@@ -430,7 +439,9 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
     uint32_t rh = clamp_u32(rh_value, 0u, 99u);
 
     uint32_t disp_sec = s_preview_dur[s_disp_zone];
-    if (em != LCD_EDIT_TIME && running) {
+    if (em == LCD_EDIT_CONTINUOUS && s_preview_continuous[s_disp_zone]) {
+        disp_sec = 0u;
+    } else if (em != LCD_EDIT_TIME && running) {
         if (cycle->continuous) {
             disp_sec = 0u;
         } else if (cycle->phase == DRY_CYCLE_RH_FINISH) {
@@ -510,6 +521,10 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
         memcpy(&s_frame_buf[14], label, 6u);
     } else if (em == LCD_EDIT_RH_TARGET) {
         lcd_encode_text(s_frame_buf, lcd_rh_set_label());
+    } else if (em == LCD_EDIT_CONTINUOUS) {
+        const uint8_t *label = s_preview_continuous[s_disp_zone]
+                               ? LCD_CONT_ON_LABEL : LCD_CONT_OFF_LABEL;
+        memcpy(&s_frame_buf[14], label, 6u);
     } else if (cycle_active && cycle->phase == DRY_CYCLE_HOLD) {
         lcd_encode_text(s_frame_buf, lcd_hold_label());
     } else if (cycle_active && cycle->source == DRY_SOURCE_PRINT) {

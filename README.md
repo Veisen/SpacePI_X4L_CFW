@@ -80,8 +80,8 @@ The RH finish target is adjustable from 5% to 60% RH (default 20%). AHT20 calibr
 The LCD shows the selected chamber (`L`/`R`), temperature, humidity, remaining time, active heating animation, and filament label. Select °C or °F in the web UI; the ESP32 stores the choice and syncs it to the LCD when linked.
 
 - Short-press `L/R` to switch between left and right chambers.
-- Press `SET` briefly to cycle through temperature, duration, profile, RH-finish on/off, and RH-finish target editing. Passing through the profile step does **not** overwrite your current settings until you press `+` / `−`.
-- Press `+` / `−` to start editing temperature from the main screen or adjust the active value (1° in selected unit, 30 min, 1% RH, or switch profile).
+- Press `SET` briefly to cycle through temperature, duration, profile, RH-finish on/off, RH-finish target, and continuous keep-dry (`Cn-On` / `Cn-OFF`) editing. Passing through the profile step does **not** overwrite your current settings until you press `+` / `−`.
+- Press `+` / `−` to start editing temperature from the main screen or adjust the active value (1° in selected unit, 30 min, 1% RH, switch profile, or toggle continuous mode). Editing temperature or duration switches the cycle label to manual (`USEr` / `rUCnI`).
 - Hold `SET` for at least 1.5 seconds to start or stop the selected chamber.
 
 For the button sequence and details, see the [LCD and local-controls guide](docs/lcd-guide-en.md) (also in [CS](docs/lcd-guide-cs.md) / [DE](docs/lcd-guide-de.md) / [PL](docs/lcd-guide-pl.md)).

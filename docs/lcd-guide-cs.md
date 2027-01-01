@@ -2,7 +2,7 @@
 
 **Jazyky:** [English](lcd-guide-en.md) | Čeština | [Deutsch](lcd-guide-de.md) | [Polski](lcd-guide-pl.md)
 
-Tento návod popisuje tlačítka na panelu **Space Pi X4L** a údaje na segmentovém LCD přesně podle aktuálního firmwaru (`X4L-1.4.14`). ESP32 není pro místní ovládání nutný; pokud je připojený, průběžně synchronizuje jazyk, jednotku teploty, profily, kalibraci i nastavení RH pauzy.
+Tento návod popisuje tlačítka na panelu **Space Pi X4L** a údaje na segmentovém LCD přesně podle aktuálního firmwaru (`X4L-1.4.15`). ESP32 není pro místní ovládání nutný; pokud je připojený, průběžně synchronizuje jazyk, jednotku teploty, profily, kalibraci i nastavení RH pauzy.
 
 Před otevřením sušičky ji vždy odpoj ze síťového napájení.
 
@@ -17,12 +17,13 @@ Před otevřením sušičky ji vždy odpoj ze síťového napájení.
 
 Po krátkém stisku `SET` se režim úprav cyklí v tomto pořadí:
 
-1. **Teplota** — číslice teploty blikají, `+` / `−` mění o `1 °C` (nebo `1 °F` v režimu Fahrenheit) v rozsahu `35 °C` až `70 °C` (případně `90 °C` v High-Temp režimu).
-2. **Doba sušení** — čas bliká, `+` / `−` mění o `30 min` v rozsahu `0:30` až `24:00`.
-3. **Filamentový profil** — název profilu bliká, `+` / `−` přepíná uložené profily (bez ESP32 jsou k dispozici 4 výchozí: `PLA`, `TPU`, `PETG`, `PC`; s ESP32 až 12). Samotný průchod přes tuto položku tlačítkem `SET` nepřepíše běžící teplotu ani čas, dokud nezmáčkneš `+` / `−`.
-4. **Dokončení podle vlhkosti (zapnuto/vypnuto)** — zobrazí se `RH-ON` nebo `RH-OFF`. `+` zapne, `−` vypne.
+1. **Teplota** — číslice teploty blikají, `+` / `−` mění o `1 °C` (nebo `1 °F` v režimu Fahrenheit) v rozsahu `35 °C` až `70 °C` (případně `90 °C` v High-Temp režimu) a přepne popisek cyklu na `rUCnI`.
+2. **Doba sušení** — čas bliká, `+` / `−` mění o `30 min` v rozsahu `0:30` až `24:00` a přepne popisek cyklu na `rUCnI`.
+3. **Filamentový profil** — název profilu bliká, `+` / `−` přepíná uložené profily (bez ESP32 jsou k dispozici 4 výchozí: `PLA`, `TPU`, `PETG`, `PC`; s ESP32 až 12) a přebere i jejich nastavení `keep_dry`. Samotný průchod přes tuto položku tlačítkem `SET` nepřepíše běžící teplotu ani čas, dokud nezmáčkneš `+` / `−`.
+4. **Dokončení podle vlhkosti (zapnuto/vypnuto)** — zobrazí se `RH-ON` nebo `RH-OFF`. `+` zapne, `−` vypne (vypnutí vypne i nepřetržitý režim).
 5. **Cílová vlhkost pro dokončení** — zobrazí se popisek `RH CIL` a hodnota RH bliká, `+` / `−` mění o `1 %` v rozsahu `5–60 %` (výchozí `20 %`).
-6. **Návrat na běžné zobrazení**.
+6. **Nepřetržitý režim (`Cn-On` / `Cn-OFF`)** — `+` zapne nepřetržité udržování RH bez časového limitu (zároveň zapne `RH-ON` a jako náhled času zobrazí `00:00:00`), `−` vypne.
+7. **Návrat na běžné zobrazení**.
 
 U běžící komory se změna pomocí `+` / `−` použije okamžitě (buď se pošle přes ESP32 jako `BTN APPLY`, nebo se lokálně aktualizuje cyklus na GD32). Pokud se **5 sekund** nestiskne žádné tlačítko, režim úprav se ukončí bez zastavení běžícího sušení.
 

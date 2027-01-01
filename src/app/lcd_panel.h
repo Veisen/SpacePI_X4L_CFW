@@ -8,7 +8,8 @@ typedef enum {
     LCD_EDIT_TIME   = 2,
     LCD_EDIT_PRESET = 3,
     LCD_EDIT_RH_FINISH = 4,
-    LCD_EDIT_RH_TARGET = 5
+    LCD_EDIT_RH_TARGET = 5,
+    LCD_EDIT_CONTINUOUS = 6
 } lcd_edit_mode_t;
 
 typedef enum {
@@ -24,7 +25,8 @@ typedef enum {
 
 void lcd_panel_set_edit(uint8_t ch, lcd_edit_mode_t mode, float preview_temp_c,
                         uint32_t preview_dur_s, bool rh_finish_enabled,
-                        float rh_target_pct, const char *preview_label);
+                        float rh_target_pct, bool continuous,
+                        const char *preview_label);
 
 void lcd_panel_init_start(uint32_t now_ms);
 void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms);

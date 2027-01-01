@@ -2,7 +2,7 @@
 
 **Sprachen:** [English](lcd-guide-en.md) | [Čeština](lcd-guide-cs.md) | Deutsch | [Polski](lcd-guide-pl.md)
 
-Diese Anleitung beschreibt die Tasten und das Segment-LCD des **Space Pi X4L** (geprüft für Firmware `X4L-1.4.14`). Für die lokale Bedienung wird kein ESP32 benötigt; bei aktiver Verbindung synchronisiert er Sprache, Temperatureinheit, Profile, Kalibrierung und RH-Pausen-Einstellungen.
+Diese Anleitung beschreibt die Tasten und das Segment-LCD des **Space Pi X4L** (geprüft für Firmware `X4L-1.4.15`). Für die lokale Bedienung wird kein ESP32 benötigt; bei aktiver Verbindung synchronisiert er Sprache, Temperatureinheit, Profile, Kalibrierung und RH-Pausen-Einstellungen.
 
 Vor dem Öffnen immer den Netzstecker ziehen.
 
@@ -17,12 +17,13 @@ Vor dem Öffnen immer den Netzstecker ziehen.
 
 Kurzes Drücken von `SET` schaltet in dieser Reihenfolge durch:
 
-1. **Temperatur** — Ziffern blinken; `+` / `−` ändert um `1 °C` (bzw. `1 °F`) im Bereich `35 °C` bis `70 °C` (`90 °C` im High-Temp-Modus).
-2. **Dauer** — Zeitanzeige blinkt; `+` / `−` ändert in `30 min`-Schritten (`0:30` bis `24:00`).
-3. **Filamentprofil** — Profilname blinkt; `+` / `−` wählt gespeicherte Profile (offline 4 Standardprofile: `PLA`, `TPU`, `PETG`, `PC`; mit ESP32 bis zu 12). Das bloße Durchschalten mit `SET` überschreibt laufende Werte **nicht**, solange nicht `+` / `−` gedrückt wird.
-4. **Feuchte-Ende (ein/aus)** — zeigt `RH-ON` oder `RH-OFF`. `+` aktiviert, `−` deaktiviert.
+1. **Temperatur** — Ziffern blinken; `+` / `−` ändert um `1 °C` (bzw. `1 °F`) im Bereich `35 °C` bis `70 °C` (`90 °C` im High-Temp-Modus) und schaltet auf manuellen Modus (`HAnd`).
+2. **Dauer** — Zeitanzeige blinkt; `+` / `−` ändert in `30 min`-Schritten (`0:30` bis `24:00`) und schaltet auf manuellen Modus (`HAnd`).
+3. **Filamentprofil** — Profilname blinkt; `+` / `−` wählt gespeicherte Profile (offline 4 Standardprofile: `PLA`, `TPU`, `PETG`, `PC`; mit ESP32 bis zu 12) inklusive `keep_dry`. Das bloße Durchschalten mit `SET` überschreibt laufende Werte **nicht**, solange nicht `+` / `−` gedrückt wird.
+4. **Feuchte-Ende (ein/aus)** — zeigt `RH-ON` oder `RH-OFF`. `+` aktiviert, `−` deaktiviert (deaktiviert auch den Dauerbetrieb).
 5. **Ziel-Feuchte** — zeigt `RHSOLL`, RH-Ziffern blinken; `+` / `−` ändert um `1 %` (`5–60 %`, Standard `20 %`).
-6. **Zurück zur Normalansicht**.
+6. **Dauerbetrieb (`Cn-On` / `Cn-OFF`)** — `+` aktiviert unbegrenztes RH-Halten (aktiviert auch `RH-ON`, Vorschau `00:00:00`), `−` deaktiviert.
+7. **Zurück zur Normalansicht**.
 
 Bei einer laufenden Kammer wirken Änderungen per `+` / `−` sofort. Nach **5 Sekunden** ohne Eingabe endet der Bearbeitungsmodus, ohne den Trocknungszyklus zu stoppen.
 

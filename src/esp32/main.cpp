@@ -16,7 +16,7 @@
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.4.14";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.15";
 
 enum DrySource : uint8_t {
     DRY_SRC_PRESET = 0u,
@@ -1102,12 +1102,22 @@ static bool build_presets_json(char *buf, size_t len) {
 static void handle_gd32_btn(const char *line) {
     unsigned int ch = 0;
     unsigned int rh_finish = 0;
+    unsigned int source = DRY_SRC_PRESET;
+    unsigned int continuous = 0;
     float temp_c = 0.0f;
     float rh_target = RH_FINISH_DEFAULT_PCT;
     unsigned long dur_s = 0;
 
-    int parsed = sscanf(line, "BTN APPLY %u %f %lu %u %f",
-                        &ch, &temp_c, &dur_s, &rh_finish, &rh_target);
+    int parsed = sscanf(line, "BTN APPLY %u %f %lu %u %f %u %u",
+                        &ch, &temp_c, &dur_s, &rh_finish, &rh_target,
+                        &source, &continuous);
+    if (parsed == 7 && ch < 2u && source <= DRY_SRC_PRINT) {
+        start_zone((uint8_t)ch, temp_c, (uint32_t)dur_s, true,
+                   rh_finish != 0u, rh_target, (uint8_t)source,
+                   continuous != 0u);
+        return;
+    }
+
     if (parsed == 5 && ch < 2u) {
         bool kd = false;
         for (uint8_t i = 0u; i < g_preset_count; i++) {

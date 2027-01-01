@@ -15,11 +15,13 @@ extern void hw_watchdog_feed(void);
 extern void hw_set_lcd_power(bool on);
 
 static void send_btn_apply(uint8_t ch, float temp_c, uint32_t dur_s,
-                           bool rh_finish_enabled, float rh_target_pct) {
-    char cmd[72];
-    snprintf(cmd, sizeof(cmd), "BTN APPLY %u %.1f %lu %u %.1f\n",
+                           bool rh_finish_enabled, float rh_target_pct,
+                           dry_cycle_source_t source, bool continuous) {
+    char cmd[80];
+    snprintf(cmd, sizeof(cmd), "BTN APPLY %u %.1f %lu %u %.1f %u %u\n",
              (unsigned int)ch, temp_c, (unsigned long)dur_s,
-             rh_finish_enabled ? 1u : 0u, rh_target_pct);
+             rh_finish_enabled ? 1u : 0u, rh_target_pct,
+             (unsigned int)source, continuous ? 1u : 0u);
     uart0_send_line(cmd);
 }
 
@@ -40,6 +42,8 @@ int main(void) {
     uint32_t        loc_dur[2]   = { 14400u, 14400u };
     bool            loc_rh_finish[2] = { false, false };
     float           loc_rh_target[2] = { RH_FINISH_DEFAULT_PCT, RH_FINISH_DEFAULT_PCT };
+    bool            loc_continuous[2] = { false, false };
+    dry_cycle_source_t loc_source[2] = { DRY_SOURCE_PRESET, DRY_SOURCE_PRESET };
     lcd_edit_mode_t edit_mode[2] = { LCD_EDIT_NONE, LCD_EDIT_NONE };
     uint32_t        edit_ms[2]   = { 0u, 0u };
 
@@ -91,6 +95,8 @@ int main(void) {
                 loc_dur[i] = presets[0].duration_s;
                 loc_rh_finish[i] = presets[0].rh_finish_enabled;
                 loc_rh_target[i] = presets[0].rh_target_pct;
+                loc_continuous[i] = presets[0].keep_dry;
+                loc_source[i] = DRY_SOURCE_PRESET;
             }
             link_was_up = false;
         }
@@ -113,6 +119,7 @@ int main(void) {
                     lcd_panel_set_edit(active_zone, LCD_EDIT_NONE,
                                        loc_set[active_zone], loc_dur[active_zone],
                                        loc_rh_finish[active_zone], loc_rh_target[active_zone],
+                                       loc_continuous[active_zone],
                                        presets[loc_idx[active_zone]].label);
                 }
                 active_zone ^= 1u;
@@ -131,13 +138,15 @@ int main(void) {
                     loc_dur[active_zone] = state.cycle[active_zone].duration_s;
                     loc_rh_finish[active_zone] = state.cycle[active_zone].rh_finish_enabled;
                     loc_rh_target[active_zone] = state.cycle[active_zone].rh_target_pct;
+                    loc_continuous[active_zone] = state.cycle[active_zone].continuous;
+                    loc_source[active_zone] = state.cycle[active_zone].source;
                 } else if (!state.link_ok) {
                     loc_dur[active_zone] = z->ttl_remaining_s;
                 }
             }
 
             if (btn & 8u) { /* SET: cykluje editovací položky */
-                edit_mode[active_zone] = (lcd_edit_mode_t)((edit_mode[active_zone] + 1u) % 6u);
+                edit_mode[active_zone] = (lcd_edit_mode_t)((edit_mode[active_zone] + 1u) % 7u);
                 edit_ms[active_zone]   = now;
             }
 
@@ -156,11 +165,13 @@ int main(void) {
                     if (t < 35.0f) t = 35.0f;
                     if (t > max_t) t = max_t;
                     loc_set[active_zone] = t;
+                    loc_source[active_zone] = DRY_SOURCE_MANUAL;
                 } else if (edit_mode[active_zone] == LCD_EDIT_TIME) {
                     int32_t d = (int32_t)loc_dur[active_zone] + (dir * 1800); /* ±30 min */
                     if (d < 1800)  d = 1800;   /* min 0:30 */
                     if (d > 86400) d = 86400;  /* max 24:00 */
                     loc_dur[active_zone] = (uint32_t)d;
+                    loc_source[active_zone] = DRY_SOURCE_MANUAL;
                 } else if (edit_mode[active_zone] == LCD_EDIT_PRESET) {
                     int next = (int)loc_idx[active_zone] + dir;
                     if (next < 0) next = (int)preset_count - 1;
@@ -171,27 +182,34 @@ int main(void) {
                     loc_dur[active_zone] = preset->duration_s;
                     loc_rh_finish[active_zone] = preset->rh_finish_enabled;
                     loc_rh_target[active_zone] = preset->rh_target_pct;
+                    loc_continuous[active_zone] = preset->keep_dry;
+                    loc_source[active_zone] = DRY_SOURCE_PRESET;
                 } else if (edit_mode[active_zone] == LCD_EDIT_RH_FINISH) {
                     loc_rh_finish[active_zone] = (dir > 0);
+                    if (!loc_rh_finish[active_zone]) loc_continuous[active_zone] = false;
                 } else if (edit_mode[active_zone] == LCD_EDIT_RH_TARGET) {
                     float rh = loc_rh_target[active_zone] + (float)dir;
                     if (rh < RH_FINISH_MIN_PCT) rh = RH_FINISH_MIN_PCT;
                     if (rh > RH_FINISH_MAX_PCT) rh = RH_FINISH_MAX_PCT;
                     loc_rh_target[active_zone] = rh;
+                } else if (edit_mode[active_zone] == LCD_EDIT_CONTINUOUS) {
+                    loc_continuous[active_zone] = (dir > 0);
+                    if (loc_continuous[active_zone]) loc_rh_finish[active_zone] = true;
                 }
 
                 /* Pokud komora už běží, propis změnu hned (do ESP32 nebo lokálně) */
                 if (running) {
                     if (state.link_ok) {
                         send_btn_apply(active_zone, loc_set[active_zone], loc_dur[active_zone],
-                                       loc_rh_finish[active_zone], loc_rh_target[active_zone]);
+                                       loc_rh_finish[active_zone], loc_rh_target[active_zone],
+                                       loc_source[active_zone], loc_continuous[active_zone]);
                     } else {
                         if (safety_start_cycle(&state, active_zone, loc_set[active_zone],
                                                loc_dur[active_zone], true,
                                                loc_rh_finish[active_zone],
                                                loc_rh_target[active_zone])) {
-                            safety_set_cycle_continuous(&state, active_zone,
-                                                        presets[loc_idx[active_zone]].keep_dry);
+                            safety_set_cycle_source(&state, active_zone, loc_source[active_zone]);
+                            safety_set_cycle_continuous(&state, active_zone, loc_continuous[active_zone]);
                         }
                     }
                 }
@@ -208,14 +226,15 @@ int main(void) {
                 } else {
                     if (state.link_ok) {
                         send_btn_apply(active_zone, loc_set[active_zone], loc_dur[active_zone],
-                                       loc_rh_finish[active_zone], loc_rh_target[active_zone]);
+                                       loc_rh_finish[active_zone], loc_rh_target[active_zone],
+                                       loc_source[active_zone], loc_continuous[active_zone]);
                     } else {
                         if (safety_start_cycle(&state, active_zone, loc_set[active_zone],
                                                loc_dur[active_zone], true,
                                                loc_rh_finish[active_zone],
                                                loc_rh_target[active_zone])) {
-                            safety_set_cycle_continuous(&state, active_zone,
-                                                        presets[loc_idx[active_zone]].keep_dry);
+                            safety_set_cycle_source(&state, active_zone, loc_source[active_zone]);
+                            safety_set_cycle_continuous(&state, active_zone, loc_continuous[active_zone]);
                         }
                     }
                 }
@@ -225,6 +244,7 @@ int main(void) {
             lcd_panel_set_edit(active_zone, edit_mode[active_zone],
                                loc_set[active_zone], loc_dur[active_zone],
                                loc_rh_finish[active_zone], loc_rh_target[active_zone],
+                               loc_continuous[active_zone],
                                presets[loc_idx[active_zone]].label);
         }
 
@@ -234,6 +254,7 @@ int main(void) {
                 edit_mode[i] = LCD_EDIT_NONE;
                 lcd_panel_set_edit(i, LCD_EDIT_NONE, loc_set[i], loc_dur[i],
                                    loc_rh_finish[i], loc_rh_target[i],
+                                   loc_continuous[i],
                                    presets[loc_idx[i]].label);
             }
         }

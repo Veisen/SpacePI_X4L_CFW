@@ -2,7 +2,7 @@
 
 **Języki:** [English](lcd-guide-en.md) | [Čeština](lcd-guide-cs.md) | [Deutsch](lcd-guide-de.md) | Polski
 
-Ten poradnik opisuje przyciski oraz wyświetlacz LCD suszarki **Space Pi X4L** zgodnie z firmware `X4L-1.4.14`. Do obsługi lokalnej nie jest wymagany ESP32; po podłączeniu synchronizuje on język, jednostkę temperatury, profile, kalibrację i ustawienia pauzy RH.
+Ten poradnik opisuje przyciski oraz wyświetlacz LCD suszarki **Space Pi X4L** zgodnie z firmware `X4L-1.4.15`. Do obsługi lokalnej nie jest wymagany ESP32; po podłączeniu synchronizuje on język, jednostkę temperatury, profile, kalibrację i ustawienia pauzy RH.
 
 Przed otwarciem suszarki zawsze odłącz ją od sieci 230 V.
 
@@ -17,12 +17,13 @@ Przed otwarciem suszarki zawsze odłącz ją od sieci 230 V.
 
 Krótkie naciśnięcie `SET` przełącza tryby w kolejności:
 
-1. **Temperatura** — cyfry migają; `+` / `−` zmienia o `1 °C` (lub `1 °F`) w zakresie `35–70 °C` (`90 °C` w trybie High-Temp).
-2. **Czas suszenia** — zegar miga; `+` / `−` zmienia co `30 min` (`0:30`–`24:00`).
-3. **Profil filamentu** — nazwa profilu miga; `+` / `−` przełącza profile (offline 4 domyślne: `PLA`, `TPU`, `PETG`, `PC`; z ESP32 do 12). Samo przejście przyciskiem `SET` nie nadpisuje działającego cyklu, dopóki nie naciśniesz `+` / `−`.
-4. **Zakończenie przy wilgotności (wł./wył.)** — pokazuje `RH-ON` lub `RH-OFF`. `+` włącza, `−` wyłącza.
+1. **Temperatura** — cyfry migają; `+` / `−` zmienia o `1 °C` (lub `1 °F`) w zakresie `35–70 °C` (`90 °C` w trybie High-Temp) i przełącza na tryb ręczny (`rECZny`).
+2. **Czas suszenia** — zegar miga; `+` / `−` zmienia co `30 min` (`0:30`–`24:00`) i przełącza na tryb ręczny (`rECZny`).
+3. **Profil filamentu** — nazwa profilu miga; `+` / `−` przełącza profile (offline 4 domyślne: `PLA`, `TPU`, `PETG`, `PC`; z ESP32 do 12) razem z ustawieniem `keep_dry`. Samo przejście przyciskiem `SET` nie nadpisuje działającego cyklu, dopóki nie naciśniesz `+` / `−`.
+4. **Zakończenie przy wilgotności (wł./wył.)** — pokazuje `RH-ON` lub `RH-OFF`. `+` włącza, `−` wyłącza (wyłącza też tryb ciągły).
 5. **Docelowa wilgotność** — pokazuje `RH CEL`, cyfry RH migają; `+` / `−` zmienia o `1%` (`5–60%`, domyślnie `20%`).
-6. **Powrót do widoku głównego**.
+6. **Tryb ciągły (`Cn-On` / `Cn-OFF`)** — `+` włącza utrzymywanie RH bez limitu czasu (włącza też `RH-ON`, podgląd `00:00:00`), `−` wyłącza.
+7. **Powrót do widoku głównego**.
 
 W działającej komorze zmiany `+` / `−` działają od razu. Po **5 sekundach** bezczynności tryb edycji wyłącza się bez przerywania suszenia.
 

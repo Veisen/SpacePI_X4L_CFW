@@ -2,7 +2,7 @@
 
 **Languages:** English | [Čeština](lcd-guide-cs.md) | [Deutsch](lcd-guide-de.md) | [Polski](lcd-guide-pl.md)
 
-This guide describes the front-panel buttons and segment LCD on the **Space Pi X4L**, verified against firmware `X4L-1.4.14`. The ESP32 is not required for local operation; when connected, it syncs language, temperature units, filament profiles, calibration offsets, and RH hold settings.
+This guide describes the front-panel buttons and segment LCD on the **Space Pi X4L**, verified against firmware `X4L-1.4.15`. The ESP32 is not required for local operation; when connected, it syncs language, temperature units, filament profiles, calibration offsets, and RH hold settings.
 
 Always disconnect the dryer from mains before opening it.
 
@@ -17,12 +17,13 @@ Always disconnect the dryer from mains before opening it.
 
 Short-pressing `SET` cycles through these modes in order:
 
-1. **Temperature** — temperature digits blink; `+` / `−` adjusts by `1 °C` (or `1 °F` in Fahrenheit mode) between `35 °C` and `70 °C` (`90 °C` in High-Temp mode).
-2. **Duration** — timer digits blink; `+` / `−` adjusts in `30 min` steps between `0:30` and `24:00`.
-3. **Filament profile** — profile label blinks; `+` / `−` cycles stored profiles (4 built-in when ESP32 is offline: `PLA`, `TPU`, `PETG`, `PC`; up to 12 when synced). Passing through this step with `SET` alone does **not** overwrite a running chamber's settings until you press `+` / `−`.
-4. **Humidity finish (on/off)** — shows `RH-ON` or `RH-OFF`. Press `+` to enable, `−` to disable.
+1. **Temperature** — temperature digits blink; `+` / `−` adjusts by `1 °C` (or `1 °F` in Fahrenheit mode) between `35 °C` and `70 °C` (`90 °C` in High-Temp mode) and switches the cycle label to manual (`USEr` / `rUCnI`).
+2. **Duration** — timer digits blink; `+` / `−` adjusts in `30 min` steps between `0:30` and `24:00` and switches the cycle label to manual.
+3. **Filament profile** — profile label blinks; `+` / `−` cycles stored profiles (4 built-in when ESP32 is offline: `PLA`, `TPU`, `PETG`, `PC`; up to 12 when synced) including each profile's `keep_dry` setting. Passing through this step with `SET` alone does **not** overwrite a running chamber's settings until you press `+` / `−`.
+4. **Humidity finish (on/off)** — shows `RH-ON` or `RH-OFF`. Press `+` to enable, `−` to disable (also disables continuous mode).
 5. **Humidity finish target** — shows `RH SET` and blinks the RH digits; `+` / `−` adjusts by `1%` between `5%` and `60%` (default `20%`).
-6. **Return to normal view**.
+6. **Continuous mode (`Cn-On` / `Cn-OFF`)** — press `+` to hold RH indefinitely until stopped (also enables `RH-ON` and previews `00:00:00`), `−` to disable.
+7. **Return to normal view**.
 
 On a running chamber, `+` / `−` changes apply immediately (via `BTN APPLY` when ESP32 is online, or locally on the GD32 when offline). After **5 seconds** of inactivity, editing exits automatically without stopping an active drying cycle.
 
