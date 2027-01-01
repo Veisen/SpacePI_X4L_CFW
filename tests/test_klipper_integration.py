@@ -315,6 +315,11 @@ class HttpDryerStatusTests(unittest.TestCase):
                     "phase": "HOLD",
                     "source": "PRINT",
                     "continuous": True,
+                    "rh_finish": True,
+                    "rh_target": 18.5,
+                    "auto": True,
+                    "auto_rh": 30.0,
+                    "auto_t": 55.0,
                     "fault": 0,
                     "fault_str": "NONE",
                     "remaining_s": 0,
@@ -327,6 +332,12 @@ class HttpDryerStatusTests(unittest.TestCase):
         self.assertEqual(hold_status["phase"], "HOLD")
         self.assertEqual(hold_status["source"], "PRINT")
         self.assertTrue(hold_status["continuous"])
+        self.assertFalse(hold_status["ptc"])
+        self.assertTrue(hold_status["rh_finish"])
+        self.assertEqual(hold_status["rh_target"], 18.5)
+        self.assertTrue(hold_status["auto"])
+        self.assertEqual(hold_status["auto_rh"], 30.0)
+        self.assertEqual(hold_status["auto_t"], 55.0)
         self.assertEqual(hold_status["fw_ver"], "X4L-1.4.20")
         self.assertTrue(hold_status["update_avail"])
         self.assertEqual(hold_status["latest_ver"], "v1.4.21")

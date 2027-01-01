@@ -74,9 +74,17 @@ class HttpDryerHeater:
         self.rh = 0.0
         self.target = 0.0
         self.power = 0.0
+        self.ptc = False
         self.fan = False
         self.ntc_c = None
         self.phase = "IDLE"
+        self.source = "PRESET"
+        self.continuous = False
+        self.auto = False
+        self.auto_rh = 25.0
+        self.auto_t = 60.0
+        self._live_rh_finish = self.rh_finish
+        self._live_rh_target = self.rh_target
         self.fault = 0
         self.fault_str = "NONE"
         self.gd32_online = False
@@ -203,12 +211,26 @@ class HttpDryerHeater:
             self.fw_ver = str(data.get("fw_ver", ""))
             self.update_avail = bool(data.get("update_avail", False))
             self.latest_ver = str(data.get("latest_ver", ""))
+            self.auto = bool(z.get("auto", False))
+            auto_rh_raw = z.get("auto_rh")
+            auto_t_raw = z.get("auto_t")
+            if isinstance(auto_rh_raw, (int, float)):
+                self.auto_rh = float(auto_rh_raw)
+            if isinstance(auto_t_raw, (int, float)):
+                self.auto_t = float(auto_t_raw)
+            if "rh_finish" in z:
+                self._live_rh_finish = bool(z.get("rh_finish", False))
+            live_rh_target = z.get("rh_target")
+            if isinstance(live_rh_target, (int, float)):
+                self._live_rh_target = float(live_rh_target)
 
             keep_optimistic = now < self._optimistic_until and self.fault == 0
             if not keep_optimistic:
                 active = bool(z.get("active")) and gd32_online
+                ptc_on = bool(z.get("ptc", False)) and gd32_online
                 self.target = float(z.get("target_c", 0.0)) if active else 0.0
-                self.power = 1.0 if (z.get("ptc") and gd32_online) else 0.0
+                self.ptc = ptc_on
+                self.power = 1.0 if ptc_on else 0.0
                 self.remaining_s = int(z.get("remaining_s", 0)) if active else 0
             self._last_success_time = now
 
@@ -269,6 +291,7 @@ class HttpDryerHeater:
             active_target = self.target
             if mins <= 0:
                 self.target = 0.0
+                self.ptc = False
                 self.power = 0.0
                 self.remaining_s = 0
                 self._optimistic_until = time.monotonic() + 3.0
@@ -316,6 +339,7 @@ class HttpDryerHeater:
         if deg < 1.0:
             with self._lock:
                 self.target = 0.0
+                self.ptc = False
                 self.power = 0.0
                 self.remaining_s = 0
                 self._optimistic_until = time.monotonic() + 3.0
@@ -352,6 +376,7 @@ class HttpDryerHeater:
                 "temperature": round(self.temp, 2),
                 "target": round(self.target, 2),
                 "power": self.power,
+                "ptc": bool(getattr(self, "ptc", self.power > 0.0)),
                 "humidity": round(self.rh, 1),
                 "minutes": self.minutes,
                 "remaining_s": self.remaining_s,
@@ -360,6 +385,11 @@ class HttpDryerHeater:
                 "phase": getattr(self, "phase", "IDLE"),
                 "source": getattr(self, "source", "PRESET"),
                 "continuous": bool(getattr(self, "continuous", False)),
+                "rh_finish": bool(getattr(self, "_live_rh_finish", getattr(self, "rh_finish", False))),
+                "rh_target": round(float(getattr(self, "_live_rh_target", getattr(self, "rh_target", 20.0))), 1),
+                "auto": bool(getattr(self, "auto", False)),
+                "auto_rh": round(float(getattr(self, "auto_rh", 25.0)), 1),
+                "auto_t": round(float(getattr(self, "auto_t", 60.0)), 1),
                 "fault": int(getattr(self, "fault", 0)),
                 "fault_str": getattr(self, "fault_str", "NONE"),
                 "online": http_fresh and gd32_online,
