@@ -269,7 +269,8 @@ Files in [`klipper/`](./klipper/) expose both chambers as `heater_generic` with 
 | `DRYER_PRINT_START` | `MODE=HOLD` (keep-dry thresholds) or `MODE=DRY` (`CONTINUOUS=1` + RH hold for full print) |
 | `DRYER_PRINT_END` | Disable Auto-Dry and enter low-power Standby |
 | `DRYER_STANDBY` / `DRYER_WAKE` | Toggle Standby mode |
-| `DRYER_STATUS` | Print online state, temp, RH, target, remaining/`inf`, phase, source, fault & data age |
+| `DRYER_UPDATE` | Trigger 1-click GitHub OTA update on the dryer (`/api/update_install`, requires idle chambers) |
+| `DRYER_STATUS` | Print online state, temp, RH, target, remaining/`inf`, phase, source, fault, data age & available updates |
 
 > [!WARNING]
 > The ESP32 HTTP API has no authentication — keep the dryer and Moonraker on a trusted local network.

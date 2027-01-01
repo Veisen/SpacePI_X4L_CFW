@@ -66,7 +66,7 @@ class KlipperMoonrakerIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self._post = self.dryer._post
         self.requests = []
 
-        async def capture_post(path):
+        async def capture_post(path, timeout=None):
             self.requests.append(path)
 
         self.dryer._post = capture_post
@@ -164,6 +164,11 @@ class KlipperMoonrakerIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.requests,
             ["/api/standby?enable=1", "/api/standby?enable=0"],
         )
+
+    async def test_dryer_update_remote_method(self):
+        self.assertIn("dryer_update", self.config.server.remote_methods)
+        await self.dryer.dryer_update()
+        self.assertEqual(self.requests, ["/api/update_install"])
 
 
 class HttpDryerStatusTests(unittest.TestCase):
@@ -295,6 +300,9 @@ class HttpDryerStatusTests(unittest.TestCase):
 
         hold_payload = {
             "online": True,
+            "fw_ver": "X4L-1.4.20",
+            "update_avail": True,
+            "latest_ver": "v1.4.21",
             "zones": [
                 {
                     "active": True,
@@ -319,6 +327,9 @@ class HttpDryerStatusTests(unittest.TestCase):
         self.assertEqual(hold_status["phase"], "HOLD")
         self.assertEqual(hold_status["source"], "PRINT")
         self.assertTrue(hold_status["continuous"])
+        self.assertEqual(hold_status["fw_ver"], "X4L-1.4.20")
+        self.assertTrue(hold_status["update_avail"])
+        self.assertEqual(hold_status["latest_ver"], "v1.4.21")
 
     def test_register_pin_config_sets_access_tracking_and_status(self):
         class FakeConfigFile:

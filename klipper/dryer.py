@@ -18,6 +18,7 @@ class FilamentDryer:
         self.server.register_remote_method("dryer_stop", self.dryer_stop)
         self.server.register_remote_method("dryer_auto", self.dryer_auto)
         self.server.register_remote_method("dryer_standby", self.dryer_standby)
+        self.server.register_remote_method("dryer_update", self.dryer_update)
 
     def _zone_query(self, zone: str) -> str:
         normalized = str(zone).strip().upper()
@@ -39,13 +40,13 @@ class FilamentDryer:
             )
         return number
 
-    async def _post(self, path: str) -> None:
+    async def _post(self, path: str, timeout: float | None = None) -> None:
         http_client: HttpClient = self.server.lookup_component("http_client")
         full_url = f"{self.url}{path}"
         resp = await http_client.request(
             method="POST",
             url=full_url,
-            request_timeout=self.timeout,
+            request_timeout=self.timeout if timeout is None else timeout,
         )
         if resp.has_error():
             raise self.server.error(
@@ -96,6 +97,9 @@ class FilamentDryer:
     async def dryer_standby(self, enable: int = 1) -> None:
         enabled = 1 if int(enable) != 0 else 0
         await self._post("/api/standby?enable={}".format(enabled))
+
+    async def dryer_update(self) -> None:
+        await self._post("/api/update_install", timeout=max(self.timeout, 45.0))
 
     async def dryer_auto(
         self,
