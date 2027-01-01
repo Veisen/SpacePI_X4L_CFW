@@ -225,6 +225,7 @@ GET  /api/status
 GET  /api/presets
 GET  /api/history
 GET  /api/rh_cfg
+GET  /api/export       # downloads JSON settings/profiles backup (no passwords)
 POST /api/rh_cfg?pause_s=300&hyst_pct=5&resume_s=30
 GET  /api/language     | POST /api/language?lang=en
 GET  /api/unit         | POST /api/unit?unit=F

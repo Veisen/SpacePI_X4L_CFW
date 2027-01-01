@@ -16,7 +16,7 @@
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.4.18";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.19";
 
 enum DrySource : uint8_t {
     DRY_SRC_PRESET = 0u,
@@ -1797,6 +1797,71 @@ static void send_rh_cfg_json() {
     server.send(200, "application/json", body);
 }
 
+static void send_export_json() {
+    String body;
+    body.reserve(2560);
+    body = "{\"schema\":1,\"fw_ver\":\"";
+    body += json_escape(EXPECTED_MCU_VER);
+    body += "\",\"language\":\"";
+    body += json_escape(g_cfg.language);
+    body += "\",\"unit\":\"";
+    body += g_cfg.fahrenheit ? "F" : "C";
+    body += "\",\"hi_temp\":";
+    body += g_cfg.hi_temp ? "true" : "false";
+    body += ",\"rh_cfg\":{\"pause_s\":";
+    body += String(g_cfg.rh_pause_s);
+    body += ",\"hyst_pct\":";
+    body += String(g_cfg.rh_hyst_pct, 1);
+    body += ",\"resume_s\":";
+    body += String(g_cfg.rh_resume_s);
+    body += "},\"cal\":[";
+    for (uint8_t i = 0u; i < 2u; i++) {
+        if (i > 0u) body += ',';
+        body += "{\"temp_offset_c\":";
+        body += String(g_sensor_cal[i].temp_offset_c, 1);
+        body += ",\"rh_offset_pct\":";
+        body += String(g_sensor_cal[i].rh_offset_pct, 1);
+        body += '}';
+    }
+    body += "],\"auto\":[";
+    for (uint8_t i = 0u; i < 2u; i++) {
+        if (i > 0u) body += ',';
+        body += "{\"enabled\":";
+        body += g_auto[i].enabled ? "true" : "false";
+        body += ",\"rh_start\":";
+        body += String(g_auto[i].rh_start, 1);
+        body += ",\"target_c\":";
+        body += String(g_auto[i].target_c, 1);
+        body += ",\"max_mins\":";
+        body += String(g_auto[i].max_mins);
+        body += '}';
+    }
+    body += "],\"preset_count\":";
+    body += String(g_preset_count);
+    body += ",\"presets\":[";
+    for (uint8_t i = 0u; i < g_preset_count; i++) {
+        const PresetConfig &p = g_presets[i];
+        if (i > 0u) body += ',';
+        body += "{\"label\":\"";
+        body += json_escape(p.label);
+        body += "\",\"target_c\":";
+        body += String(p.target_c, 1);
+        body += ",\"minutes\":";
+        body += String((unsigned long)(p.duration_s / 60u));
+        body += ",\"rh_finish\":";
+        body += p.rh_finish_enabled ? "true" : "false";
+        body += ",\"rh_target\":";
+        body += String(p.rh_target_pct, 1);
+        body += ",\"keep_dry\":";
+        body += p.keep_dry ? "true" : "false";
+        body += '}';
+    }
+    body += "]}";
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    server.sendHeader("Content-Disposition", "attachment; filename=\"spacepi-x4l-backup.json\"");
+    server.send(200, "application/json", body);
+}
+
 static bool parse_uint_arg(const char *name, uint32_t *value);
 static bool parse_finite_float_arg(const char *name, float *value);
 
@@ -2420,6 +2485,16 @@ details[open] summary{margin-bottom:8px;color:var(--tx)}
   </div>
 </details>
 
+<details class="card prof-card" style="padding:12px 16px">
+  <summary data-i18n="backupRestore" style="font-size:.92em">Backup &amp; restore settings (JSON)</summary>
+  <div class="form-row" style="margin-top:8px">
+    <button type="button" class="sec sm" onclick="location.href='/api/export'" data-i18n="exportJson">Export JSON</button>
+    <input id="impFile" type="file" accept=".json,application/json" style="display:none" onchange="importCfgFile(this)">
+    <button type="button" class="sec sm" onclick="$('impFile').click()" data-i18n="importJson">Import JSON</button>
+    <span id="impMsg" class="pill ok" style="display:none"></span>
+  </div>
+</details>
+
 <div class="footer">
   <button class="stop" onclick="fetch('/api/stop',{method:'POST'}).then(upd)" data-i18n="stopAll">STOP ALL</button>
 </div>
@@ -2816,6 +2891,51 @@ async function loadHistory(){
     renderHist(1,lastHistData);
   }catch(e){}
 }
+async function importCfgFile(inp){
+  const f=inp.files&&inp.files[0];
+  inp.value='';
+  if(!f)return;
+  const msg=$('impMsg');
+  const show=(ok,txt)=>{msg.style.display='inline-flex';msg.className='pill '+(ok?'ok':'err');msg.textContent=txt;};
+  try{
+    const d=JSON.parse(await f.text());
+    if(!d||typeof d!=='object'||!Array.isArray(d.presets)||d.presets.length<1||d.presets.length>12){
+      show(false,tr('importInvalid'));return;
+    }
+    let fails=0, skipped=0;
+    const post=async u=>{const r=await fetch(u,{method:'POST'});if(!r.ok)fails++;return r.ok;};
+    if(typeof d.language==='string') await post(`/api/language?lang=${encodeURIComponent(d.language)}`);
+    if(d.unit==='C'||d.unit==='F') await post(`/api/unit?unit=${encodeURIComponent(d.unit)}`);
+    if(d.rh_cfg&&typeof d.rh_cfg==='object'){
+      await post(`/api/rh_cfg?pause_s=${encodeURIComponent(d.rh_cfg.pause_s)}&hyst_pct=${encodeURIComponent(d.rh_cfg.hyst_pct)}&resume_s=${encodeURIComponent(d.rh_cfg.resume_s)}`);
+    }
+    if(Array.isArray(d.cal)){
+      for(let i=0;i<Math.min(2,d.cal.length);i++){
+        const c=d.cal[i]||{};
+        await post(`/api/cal?zone=${i}&temp_offset=${encodeURIComponent(c.temp_offset_c||0)}&rh_offset=${encodeURIComponent(c.rh_offset_pct||0)}`);
+      }
+    }
+    if(Array.isArray(d.auto)){
+      for(let i=0;i<Math.min(2,d.auto.length);i++){
+        const a=d.auto[i]||{};
+        await post(`/api/auto?zone=${i}&enable=${a.enabled?1:0}&rh=${encodeURIComponent(a.rh_start||25)}&target=${encodeURIComponent(a.target_c||60)}&minutes=${encodeURIComponent(a.max_mins||180)}`);
+      }
+    }
+    let applied=0;
+    for(let i=0;i<d.presets.length;i++){
+      const p=d.presets[i]||{};
+      if(Number(p.target_c)>maxTempC){skipped++;continue;}
+      const ok=await post(`/api/preset?slot=${applied}&label=${encodeURIComponent(p.label||'')}&target=${encodeURIComponent(p.target_c)}&minutes=${encodeURIComponent(p.minutes)}&rh_finish=${p.rh_finish?1:0}&rh_target=${encodeURIComponent(p.rh_target||20)}&keep_dry=${p.keep_dry?1:0}`);
+      if(ok) applied++;
+    }
+    if(applied>0) await post(`/api/preset_count?count=${applied}`);
+    if(fails){show(false,`${tr('importFailed')} (${fails})`);}
+    else if(skipped){show(true,`${tr('importOk')} (${applied}, ${skipped} ${tr('importSkipped')})`);}
+    else{show(true,`${tr('importOk')} (${applied})`);}
+    await upd();
+    await loadRhCfg();
+  }catch(e){show(false,tr('importInvalid'));}
+}
 upd();
 loadRhCfg();
 setInterval(upd,2000);
@@ -3029,6 +3149,7 @@ void setup() {
     server.on("/api/presets", HTTP_GET, send_presets_json);
     server.on("/api/history", HTTP_GET, send_history_json);
     server.on("/api/rh_cfg", HTTP_ANY, handle_api_rh_cfg);
+    server.on("/api/export", HTTP_GET, send_export_json);
     server.on("/api/set", HTTP_ANY, handle_api_set);
     server.on("/api/cal", HTTP_ANY, handle_api_calibration);
     server.on("/api/preset", HTTP_ANY, handle_api_preset);

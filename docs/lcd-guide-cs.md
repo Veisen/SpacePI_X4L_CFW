@@ -2,7 +2,7 @@
 
 **Jazyky:** [English](lcd-guide-en.md) | Čeština | [Deutsch](lcd-guide-de.md) | [Polski](lcd-guide-pl.md)
 
-Tento návod popisuje tlačítka na panelu **Space Pi X4L** a údaje na segmentovém LCD přesně podle aktuálního firmwaru (`X4L-1.4.18`). ESP32 není pro místní ovládání nutný — jazyk, jednotky teploty, nastavení RH pauzy i až 12 profilů se ukládají do vyhrazené poslední 2KB stránky Flash paměti GD32 (`0x0801F800`, mimo oblast OTA aktualizací).
+Tento návod popisuje tlačítka na panelu **Space Pi X4L** a údaje na segmentovém LCD přesně podle aktuálního firmwaru (`X4L-1.4.19`). ESP32 není pro místní ovládání nutný — jazyk, jednotky teploty, nastavení RH pauzy i až 12 profilů se ukládají do vyhrazené poslední 2KB stránky Flash paměti GD32 (`0x0801F800`, mimo oblast OTA aktualizací).
 
 Před otevřením sušičky ji vždy odpoj ze síťového napájení.
 

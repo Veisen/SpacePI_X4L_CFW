@@ -2,7 +2,7 @@
 
 **Languages:** English | [Čeština](lcd-guide-cs.md) | [Deutsch](lcd-guide-de.md) | [Polski](lcd-guide-pl.md)
 
-This guide describes the front-panel buttons and segment LCD on the **Space Pi X4L**, verified against firmware `X4L-1.4.18`. The ESP32 is not required for local operation — language, temperature units, RH hold settings, and up to 12 profiles are persisted in the reserved last 2 KB Flash page of the GD32 (`0x0801F800`, outside the OTA region).
+This guide describes the front-panel buttons and segment LCD on the **Space Pi X4L**, verified against firmware `X4L-1.4.19`. The ESP32 is not required for local operation — language, temperature units, RH hold settings, and up to 12 profiles are persisted in the reserved last 2 KB Flash page of the GD32 (`0x0801F800`, outside the OTA region).
 
 Always disconnect the dryer from mains before opening it.
 
