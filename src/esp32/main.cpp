@@ -16,7 +16,7 @@
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.4.17";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.18";
 
 enum DrySource : uint8_t {
     DRY_SRC_PRESET = 0u,
@@ -1592,11 +1592,22 @@ static String html_escape(const String &s) {
 
 static bool parse_fw_version(const char *s, int *maj, int *min, int *pat) {
     if (!s) return false;
-    while (*s && (*s < '0' || *s > '9')) s++;
-    if (!*s) return false;
-    *maj = *min = *pat = 0;
-    int parts = sscanf(s, "%d.%d.%d", maj, min, pat);
-    return parts >= 2;
+    while (*s) {
+        if (*s >= '0' && *s <= '9') {
+            int a = 0, b = 0, c = 0;
+            int parts = sscanf(s, "%d.%d.%d", &a, &b, &c);
+            if (parts >= 2) {
+                *maj = a;
+                *min = b;
+                *pat = (parts >= 3) ? c : 0;
+                return true;
+            }
+            while (*s >= '0' && *s <= '9') s++;
+        } else {
+            s++;
+        }
+    }
+    return false;
 }
 
 static bool is_newer_version(const char *current_v, const char *latest_v) {
