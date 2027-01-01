@@ -29,6 +29,9 @@ ESP32_RELEASE_ASSETS = (
     "spacepi_x4l_esp32_ota.bin",
 )
 GD32_RELEASE_ASSETS = ("gd32_full_flash.bin",)
+CFG_FLASH_ADDR = 0x0801F800
+CFG_FLASH_SIZE = 2048
+NV_STORE_MAGIC = 0x58344C31  # "X4L1"
 
 
 class ToolError(RuntimeError):
@@ -167,10 +170,82 @@ def print_command(command: Sequence[str]) -> None:
     print("$ " + shlex.join(command))
 
 
-def confirm(prompt: str, expected: str) -> None:
+def confirm(prompt: str, expected: str, skip: bool = False) -> None:
+    if skip:
+        return
     answer = input("{} Type {} to continue: ".format(prompt, expected))
     if answer != expected:
         raise ToolError("Cancelled; safety confirmation did not match.")
+
+
+def detect_serial_ports() -> Sequence[str]:
+    """Return sorted list of available serial ports (zero external deps required)."""
+    ports = []
+    try:
+        from serial.tools import list_ports  # type: ignore
+
+        ports = [p.device for p in list_ports.comports() if p.device]
+    except Exception:
+        ports = []
+
+    if not ports and sys.platform == "win32":
+        try:
+            result = subprocess.run(
+                ["reg", "query", r"HKLM\HARDWARE\DEVICEMAP\SERIALCOMM"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if result.returncode == 0:
+                for line in result.stdout.splitlines():
+                    match = re.search(r"(COM\d+)\s*$", line.strip(), re.IGNORECASE)
+                    if match:
+                        ports.append(match.group(1).upper())
+        except (OSError, subprocess.SubprocessError):
+            pass
+    elif not ports:
+        dev = Path("/dev")
+        if dev.is_dir():
+            for pattern in ("ttyACM*", "ttyUSB*", "cu.usbmodem*", "cu.usbserial*"):
+                ports.extend(str(p) for p in dev.glob(pattern))
+
+    seen = []
+    for port in sorted(set(ports), key=lambda s: (re.sub(r"\d+$", "", s), int(re.search(r"(\d+)$", s).group(1)) if re.search(r"(\d+)$", s) else 0)):
+        seen.append(port)
+    return seen
+
+
+def resolve_esp32_port(requested: Optional[str]) -> str:
+    if requested:
+        return requested
+    ports = detect_serial_ports()
+    if len(ports) == 1:
+        print("Auto-detected serial port: {}".format(ports[0]))
+        return ports[0]
+    if not ports:
+        raise ToolError(
+            "No serial ports detected. Connect the ESP32-C3 over USB or pass --port."
+        )
+    raise ToolError(
+        "Multiple serial ports detected ({}). Pass --port explicitly.".format(
+            ", ".join(ports)
+        )
+    )
+
+
+def validate_nv_image(data: bytes) -> None:
+    if len(data) != CFG_FLASH_SIZE:
+        raise ToolError(
+            "NV image must be exactly {} bytes (got {}).".format(CFG_FLASH_SIZE, len(data))
+        )
+    magic = int.from_bytes(data[:4], "little")
+    if magic != NV_STORE_MAGIC:
+        raise ToolError(
+            "Invalid NV magic 0x{:08x} (expected 0x{:08x} 'X4L1').".format(
+                magic, NV_STORE_MAGIC
+            )
+        )
 
 
 def platformio_core_dirs() -> Sequence[Path]:
@@ -463,6 +538,7 @@ def flash_gd32_image(args: argparse.Namespace, firmware: Path) -> int:
         confirm(
             "Ensure the dryer is unplugged from mains before SWD programming.",
             "UNPLUGGED",
+            skip=getattr(args, "yes", False),
         )
 
     command = openocd_command(
@@ -567,6 +643,7 @@ def backup_gd32(args: argparse.Namespace) -> int:
         confirm(
             "Disconnect the dryer from mains before connecting the ST-Link.",
             "UNPLUGGED",
+            skip=getattr(args, "yes", False),
         )
 
     if args.dry_run:
@@ -616,6 +693,108 @@ def backup_gd32(args: argparse.Namespace) -> int:
     print("GD32 IDCODE: 0x{:08x}".format(id_code))
     print("Saved verified backup: {}".format(backup_path))
     print("SHA-256: {}".format(hash1))
+    return 0
+
+
+def list_ports_cmd(args: argparse.Namespace) -> int:
+    ports = detect_serial_ports()
+    if args.json:
+        print(json.dumps(list(ports)))
+    elif ports:
+        for port in ports:
+            print(port)
+    else:
+        print("No serial ports detected.")
+    return 0
+
+
+def doctor_cmd(args: argparse.Namespace) -> int:
+    print("Python: {}".format(sys.version.split()[0]))
+    try:
+        import importlib.util
+        has_pio = importlib.util.find_spec("platformio") is not None
+    except Exception:
+        has_pio = False
+    esptool_bin = shutil.which("esptool.py") or shutil.which("esptool")
+    print("PlatformIO: {}".format("OK" if has_pio else "not installed"))
+    print("esptool: {}".format(esptool_bin if esptool_bin else ("via PlatformIO" if has_pio else "not found")))
+    ports = detect_serial_ports()
+    print("Serial ports: {}".format(", ".join(ports) if ports else "none detected"))
+    try:
+        executable, scripts = find_openocd(args.openocd)
+        print("OpenOCD: {} (scripts: {})".format(executable, scripts or "default"))
+        if args.probe_stlink:
+            id_code, flash_kb, option_status, under_reset = gd32_info(executable, scripts)
+            print(
+                "ST-Link / GD32: IDCODE=0x{:08x}, flash={} KB, RDP={}, under_reset={}".format(
+                    id_code, flash_kb, "ON" if (option_status & 0x2) else "OFF", under_reset
+                )
+            )
+    except ToolError as error:
+        print("OpenOCD: MISSING ({})".format(error))
+        return 1
+    return 0
+
+
+def backup_nv(args: argparse.Namespace) -> int:
+    output_dir = args.output_dir.resolve()
+    if args.dry_run:
+        print(
+            "Would read {} bytes from 0x{:08x} and save under {}.".format(
+                CFG_FLASH_SIZE, CFG_FLASH_ADDR, output_dir
+            )
+        )
+        return 0
+    executable, scripts = find_openocd(args.openocd)
+    confirm(
+        "Disconnect the dryer from mains before reading GD32 NV settings.",
+        "UNPLUGGED",
+        skip=getattr(args, "yes", False),
+    )
+    output_dir.mkdir(parents=True, exist_ok=True)
+    _, _, option_status, under_reset = gd32_info(executable, scripts)
+    if option_status & 0x2:
+        raise ToolError("Read protection is active; cannot read NV page.")
+    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out_path = output_dir / "gd32-nv-{}.bin".format(timestamp)
+    command = "dump_image {} 0x{:08x} {}".format(
+        tcl_path(out_path), CFG_FLASH_ADDR, CFG_FLASH_SIZE
+    )
+    result = run_openocd(executable, scripts, [command], under_reset=under_reset)
+    if result.returncode != 0 or not out_path.is_file():
+        print_process_output(result)
+        raise ToolError("GD32 NV backup failed.")
+    data = out_path.read_bytes()
+    magic = int.from_bytes(data[:4], "little") if len(data) >= 4 else 0
+    print("Saved NV backup: {} ({} bytes)".format(out_path, len(data)))
+    print("SHA-256: {}".format(file_hash(out_path)))
+    if magic != NV_STORE_MAGIC:
+        print("Note: NV page appears empty/uninitialized (magic=0x{:08x}).".format(magic))
+    return 0
+
+
+def restore_nv(args: argparse.Namespace) -> int:
+    image = args.file.resolve()
+    if not image.is_file():
+        raise ToolError("NV image does not exist: {}".format(image))
+    validate_nv_image(image.read_bytes())
+    print("NV image: {} ({} bytes)".format(image, CFG_FLASH_SIZE))
+    print("SHA-256:  {}".format(file_hash(image)))
+    if args.dry_run:
+        print("Would write {} to 0x{:08x}.".format(image, CFG_FLASH_ADDR))
+        return 0
+    executable, scripts = find_openocd(args.openocd)
+    confirm(
+        "Disconnect the dryer from mains before writing GD32 NV settings.",
+        "UNPLUGGED",
+        skip=getattr(args, "yes", False),
+    )
+    cmd = "program {} 0x{:08x} verify reset".format(tcl_path(image), CFG_FLASH_ADDR)
+    result = run_openocd(executable, scripts, [cmd])
+    print_process_output(result)
+    if result.returncode != 0 or "Verified OK" not in result.stdout + result.stderr:
+        raise ToolError("GD32 NV restore failed.")
+    print("GD32 NV settings restored and verified successfully.")
     return 0
 
 
@@ -683,6 +862,7 @@ def flash_esp32_from_directory(
         )
         images.append((address, path))
 
+    args.port = resolve_esp32_port(getattr(args, "port", None))
     command = esptool_command(args, images)
     print_command(command)
     if args.dry_run:
@@ -690,9 +870,22 @@ def flash_esp32_from_directory(
     confirm(
         "Ensure USB is the only power source for the ESP32; do not connect dryer 5 V.",
         "USB-ONLY",
+        skip=getattr(args, "yes", False),
     )
     try:
+        if getattr(sys, "frozen", False):
+            import esptool  # type: ignore
+
+            esp_args = command[command.index("esptool.py") + 1 :]
+            esptool.main(esp_args)
+            print("ESP32-C3 programming and verification completed successfully.")
+            return 0
         result = subprocess.run(command, check=False, timeout=600)
+    except SystemExit as error:
+        if error.code not in (0, None):
+            raise ToolError("esptool failed with exit code {}.".format(error.code)) from error
+        print("ESP32-C3 programming and verification completed successfully.")
+        return 0
     except FileNotFoundError as error:
         raise ToolError(
             "Python or PlatformIO was not found. Install PlatformIO and tool-esptoolpy."
@@ -721,8 +914,9 @@ def build_parser() -> argparse.ArgumentParser:
     esp = subparsers.add_parser("esp32", help="flash ESP32-C3 from a local directory or GitHub Release")
     esp.add_argument("--directory", type=Path, help="use local firmware instead of downloading a release")
     esp.add_argument("--tag", help="release tag to download (default: latest published release)")
-    esp.add_argument("--port", required=True, help="serial port, e.g. COM5 or /dev/ttyUSB0")
+    esp.add_argument("--port", help="serial port, e.g. COM5 or /dev/ttyUSB0 (auto-detected if omitted)")
     esp.add_argument("--baud", type=int, default=460800)
+    esp.add_argument("--yes", action="store_true", help="skip interactive safety confirmation prompt")
     esp.add_argument("--dry-run", action="store_true")
     esp.set_defaults(handler=flash_esp32)
 
@@ -730,14 +924,39 @@ def build_parser() -> argparse.ArgumentParser:
     gd32.add_argument("--firmware", type=Path, help="use a local image instead of downloading a release")
     gd32.add_argument("--tag", help="release tag to download (default: latest published release)")
     gd32.add_argument("--openocd")
+    gd32.add_argument("--yes", action="store_true", help="skip interactive safety confirmation prompt")
     gd32.add_argument("--dry-run", action="store_true")
     gd32.set_defaults(handler=flash_gd32)
 
     backup = subparsers.add_parser("backup", help="read and verify a GD32 flash backup")
     backup.add_argument("--output-dir", type=Path, default=Path("backup"))
     backup.add_argument("--openocd")
+    backup.add_argument("--yes", action="store_true", help="skip interactive safety confirmation prompt")
     backup.add_argument("--dry-run", action="store_true")
     backup.set_defaults(handler=backup_gd32)
+
+    ports = subparsers.add_parser("ports", help="list detected serial ports")
+    ports.add_argument("--json", action="store_true")
+    ports.set_defaults(handler=list_ports_cmd)
+
+    doc = subparsers.add_parser("doctor", help="check flashing tools, serial ports, and optionally ST-Link")
+    doc.add_argument("--openocd")
+    doc.add_argument("--probe-stlink", action="store_true", help="also try reading GD32 IDCODE over SWD")
+    doc.set_defaults(handler=doctor_cmd)
+
+    bnv = subparsers.add_parser("backup-nv", help="back up the 2 KB GD32 NV settings page (0x0801F800)")
+    bnv.add_argument("--output-dir", type=Path, default=Path("backup"))
+    bnv.add_argument("--openocd")
+    bnv.add_argument("--yes", action="store_true")
+    bnv.add_argument("--dry-run", action="store_true")
+    bnv.set_defaults(handler=backup_nv)
+
+    rnv = subparsers.add_parser("restore-nv", help="restore a verified 2 KB GD32 NV settings page (0x0801F800)")
+    rnv.add_argument("--file", type=Path, required=True, help="path to gd32-nv-*.bin backup")
+    rnv.add_argument("--openocd")
+    rnv.add_argument("--yes", action="store_true")
+    rnv.add_argument("--dry-run", action="store_true")
+    rnv.set_defaults(handler=restore_nv)
     return parser
 
 

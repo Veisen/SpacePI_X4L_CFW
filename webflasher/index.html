@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Space Pi X4L — Web Flasher</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    :root{
+      --bg:#0d1117;--card:#161b22;--sub:#1c2129;--bd:#30363d;
+      --tx:#e6edf3;--mut:#8b949e;--acc:#3fb950;--warn:#d29922;--err:#f85149;--info:#58a6ff;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;padding:24px 16px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--tx);min-height:100vh;display:flex;align-items:center;justify-content:center}
+    .wrap{width:100%;max-width:680px;display:flex;flex-direction:column;gap:14px}
+    .card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:22px}
+    h1{margin:0 0 6px;font-size:1.5em;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    .pill{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:.76em;font-weight:700;background:rgba(63,185,80,.15);color:#7ee787;border:1px solid rgba(63,185,80,.35)}
+    p{margin:8px 0;color:var(--mut);line-height:1.5}
+    .warn{background:rgba(210,153,34,.12);border:1px solid rgba(210,153,34,.45);border-radius:10px;padding:12px 14px;font-size:.9em;color:#f2cc60;margin:14px 0}
+    .cta{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px;background:var(--sub);border:1px solid var(--bd);border-radius:12px;margin:14px 0}
+    esp-web-install-button button{background:var(--acc);color:#0d1117;border:0;border-radius:10px;padding:12px 26px;font-size:1em;font-weight:700;cursor:pointer}
+    esp-web-install-button button:hover{filter:brightness(1.08)}
+    ol{margin:10px 0 0 18px;padding:0;color:var(--tx);line-height:1.65;font-size:.93em}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+    .box{background:var(--sub);border:1px solid var(--bd);border-radius:10px;padding:12px;font-size:.86em;color:var(--mut)}
+    .box strong{display:block;color:var(--tx);margin-bottom:4px}
+    a{color:var(--info);text-decoration:none}
+    a:hover{text-decoration:underline}
+    .foot{text-align:center;font-size:.82em;color:var(--mut)}
+    @media(max-width:520px){.grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Space Pi X4L Web Flasher <span class="pill" id="ver">loading…</span></h1>
+      <p>Install the ESP32-C3 Super Mini firmware directly from Chrome, Edge, or Opera over USB — no Python or <code>esptool</code> required.</p>
+
+      <div class="warn">
+        <strong>Safety first:</strong> Power the ESP32-C3 <strong>only from USB</strong> during flashing. Never connect the dryer's 5 V rail while USB is plugged in.
+      </div>
+
+      <div class="cta">
+        <esp-web-install-button manifest="manifest.json">
+          <button slot="activate">Connect &amp; Flash ESP32-C3</button>
+          <span slot="unsupported" style="color:#f85149">Your browser does not support Web Serial. Use Chrome, Edge, or Opera on desktop.</span>
+          <span slot="not-allowed" style="color:#f85149">Web Serial requires HTTPS or localhost.</span>
+        </esp-web-install-button>
+        <span style="font-size:.8em;color:var(--mut)">Writes bootloader (<code>0x0000</code>), partitions (<code>0x8000</code>), boot_app0 (<code>0xe000</code>), and app (<code>0x10000</code>).</span>
+      </div>
+
+      <ol>
+        <li>Connect the <strong>ESP32-C3 Super Mini</strong> to your computer via a data USB cable.</li>
+        <li>Click <strong>Connect &amp; Flash ESP32-C3</strong> and select the serial port.</li>
+        <li>Wait for flashing &amp; verification to finish, then reconnect the ESP32 to the dryer (USB disconnected!).</li>
+        <li>Once the GD32 bootloader is installed, future updates run over Wi-Fi at <code>http://filament-dryer.local/update</code> and automatically update the GD32 over UART.</li>
+      </ol>
+
+      <div class="grid">
+        <div class="box">
+          <strong>Need to flash GD32 (ST-Link)?</strong>
+          Use <code>tools/flash_gui.py</code> or <code>SpacePi-X4L-Flasher.exe</code> from <a href="https://github.com/Veisen/SpacePI_X4L_CFW/releases/latest">GitHub Releases</a>.
+        </div>
+        <div class="box">
+          <strong>Already running CFW?</strong>
+          Use Wi-Fi OTA with <code>spacepi_x4l_esp32_ota.bin</code> — no USB cable needed.
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <a href="https://github.com/Veisen/SpacePI_X4L_CFW">SpacePI_X4L_CFW</a> · GNU GPL-3.0-only · Powered by ESP Web Tools
+    </div>
+  </div>
+  <script>
+    fetch('manifest.json').then(r=>r.json()).then(m=>{
+      document.getElementById('ver').textContent=m.version||'latest';
+    }).catch(()=>{document.getElementById('ver').textContent='latest';});
+  </script>
+</body>
+</html>

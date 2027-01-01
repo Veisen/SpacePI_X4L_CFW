@@ -238,5 +238,27 @@ class OpenOcdDiagnosticsTests(unittest.TestCase):
             urlopen.assert_called_once()
 
 
+class FlashHelpersTests(unittest.TestCase):
+    def test_resolve_esp32_port_auto_detects_single_and_rejects_ambiguous(self):
+        self.assertEqual(flash.resolve_esp32_port("COM9"), "COM9")
+        with patch.object(flash, "detect_serial_ports", return_value=["COM7"]):
+            self.assertEqual(flash.resolve_esp32_port(None), "COM7")
+        with patch.object(flash, "detect_serial_ports", return_value=[]):
+            with self.assertRaisesRegex(flash.ToolError, "No serial ports"):
+                flash.resolve_esp32_port(None)
+        with patch.object(flash, "detect_serial_ports", return_value=["COM3", "COM5"]):
+            with self.assertRaisesRegex(flash.ToolError, "Multiple serial ports"):
+                flash.resolve_esp32_port(None)
+
+    def test_validate_nv_image_checks_size_and_magic(self):
+        good = flash.NV_STORE_MAGIC.to_bytes(4, "little") + b"\x00" * (flash.CFG_FLASH_SIZE - 4)
+        flash.validate_nv_image(good)
+        with self.assertRaisesRegex(flash.ToolError, "exactly"):
+            flash.validate_nv_image(b"short")
+        bad_magic = b"\xFF" * flash.CFG_FLASH_SIZE
+        with self.assertRaisesRegex(flash.ToolError, "Invalid NV magic"):
+            flash.validate_nv_image(bad_magic)
+
+
 if __name__ == "__main__":
     unittest.main()

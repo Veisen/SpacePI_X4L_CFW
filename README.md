@@ -177,9 +177,16 @@ flowchart LR
 
 ## Flash & OTA updates
 
-Download prebuilt binaries from **[GitHub Releases](https://github.com/Veisen/SpacePI_X4L_CFW/releases/latest)** (or build locally below).
+Download prebuilt binaries from **[GitHub Releases](https://github.com/Veisen/SpacePI_X4L_CFW/releases/latest)** — choose whichever method fits you best:
+
+- **Browser (ESP32-C3 only):** **[Web Flasher (ESP Web Tools)](https://veisen.github.io/SpacePI_X4L_CFW/)** — zero install in Chrome/Edge/Opera over USB.
+- **Desktop GUI (GD32 + ESP32):** run `python tools/flash_gui.py` or grab `SpacePi-X4L-Flasher.exe` from Releases.
+- **CLI (`tools/flash.py`):**
 
 ```shell
+# Check OpenOCD, esptool, serial ports, and (optionally) ST-Link
+python tools/flash.py doctor --probe-stlink
+
 # 1. Always back up the original GD32 firmware first
 python tools/flash.py backup --dry-run
 python tools/flash.py backup
@@ -188,9 +195,13 @@ python tools/flash.py backup
 python tools/flash.py gd32 --dry-run
 python tools/flash.py gd32
 
-# 3. Flash ESP32-C3 over USB (replace COM5 / /dev/ttyUSB0)
-python tools/flash.py esp32 --port COM5 --dry-run
-python tools/flash.py esp32 --port COM5
+# 3. Flash ESP32-C3 over USB (--port is optional when 1 serial port is connected)
+python tools/flash.py esp32 --dry-run
+python tools/flash.py esp32
+
+# Optional: back up / restore the 2 KB GD32 NV settings page (0x0801F800)
+python tools/flash.py backup-nv
+python tools/flash.py restore-nv --file backup/gd32-nv-YYYYMMDD-HHMMSS.bin
 ```
 
 > **Do not** flash `spacepi_x4l_esp32_ota.bin` alone at `0x0000` — it is an OTA app image for offset `0x10000`.  
