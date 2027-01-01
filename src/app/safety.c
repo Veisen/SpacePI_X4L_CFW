@@ -479,7 +479,7 @@ static void pid_tick_2s(pid_zone_t *p, int16_t ntc_dC, int16_t box_dC) {
 /* ============================================================================
  * Puvodni safety vrstva + 2s softwarove PWM okno
  * ============================================================================ */
-void hw_set_ptc(uint8_t mask) {
+__attribute__((weak)) void hw_set_ptc(uint8_t mask) {
     if (mask & 0x01u) gpio_bit_set(GPIOA, PIN_PTC_LEFT_MASK);
     else              gpio_bit_reset(GPIOA, PIN_PTC_LEFT_MASK);
 
@@ -487,7 +487,7 @@ void hw_set_ptc(uint8_t mask) {
     else              gpio_bit_reset(GPIOA, PIN_PTC_RIGHT_MASK);
 }
 
-void hw_set_fans(uint8_t mask) {
+__attribute__((weak)) void hw_set_fans(uint8_t mask) {
     if (mask & 0x01u) gpio_bit_set(GPIOB, PIN_FAN1_MASK);
     else              gpio_bit_reset(GPIOB, PIN_FAN1_MASK);
 
