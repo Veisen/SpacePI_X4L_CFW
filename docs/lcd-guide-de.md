@@ -2,7 +2,7 @@
 
 **Sprachen:** [English](lcd-guide-en.md) | [Čeština](lcd-guide-cs.md) | Deutsch | [Polski](lcd-guide-pl.md)
 
-Diese Anleitung beschreibt die Tasten und das Segment-LCD des **Space Pi X4L** (geprüft für Firmware `X4L-1.4.16`). Für die lokale Bedienung wird kein ESP32 benötigt — Sprache, Temperatureinheit, RH-Pausen-Einstellungen und bis zu 12 Profile werden in der reservierten letzten 2-KB-Flash-Seite des GD32 (`0x0801F800`, außerhalb von OTA) gespeichert.
+Diese Anleitung beschreibt die Tasten und das Segment-LCD des **Space Pi X4L** (geprüft für Firmware `X4L-1.4.17`). Für die lokale Bedienung wird kein ESP32 benötigt — Sprache, Temperatureinheit, RH-Pausen-Einstellungen und bis zu 12 Profile werden in der reservierten letzten 2-KB-Flash-Seite des GD32 (`0x0801F800`, außerhalb von OTA) gespeichert.
 
 Vor dem Öffnen immer den Netzstecker ziehen.
 

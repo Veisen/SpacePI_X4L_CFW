@@ -16,7 +16,7 @@
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.4.16";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.17";
 
 enum DrySource : uint8_t {
     DRY_SRC_PRESET = 0u,
