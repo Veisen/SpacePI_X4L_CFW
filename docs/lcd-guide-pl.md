@@ -2,7 +2,7 @@
 
 **Języki:** [English](lcd-guide-en.md) | [Čeština](lcd-guide-cs.md) | [Deutsch](lcd-guide-de.md) | Polski
 
-Ten poradnik opisuje przyciski oraz wyświetlacz LCD suszarki **Space Pi X4L** zgodnie z firmware `X4L-1.4.19`. Do obsługi lokalnej nie jest wymagany ESP32 — język, jednostka temperatury, ustawienia pauzy RH oraz do 12 profili zapisują się w ostatniej zarezerwowanej stronie Flash 2 KB układu GD32 (`0x0801F800`, poza obszarem OTA).
+Ten poradnik opisuje przyciski oraz wyświetlacz LCD suszarki **Space Pi X4L** zgodnie z firmware `X4L-1.4.20`. Do obsługi lokalnej nie jest wymagany ESP32 — język, jednostka temperatury, ustawienia pauzy RH oraz do 12 profili zapisują się w ostatniej zarezerwowanej stronie Flash 2 KB układu GD32 (`0x0801F800`, poza obszarem OTA).
 
 Przed otwarciem suszarki zawsze odłącz ją od sieci 230 V.
 

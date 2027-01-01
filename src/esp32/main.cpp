@@ -16,7 +16,7 @@
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.4.19";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.20";
 
 enum DrySource : uint8_t {
     DRY_SRC_PRESET = 0u,
@@ -1736,6 +1736,80 @@ static void handle_api_update_check() {
     send_update_info_json();
 }
 
+static void handle_api_update_install() {
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    if (g_plan[0].active || g_plan[1].active || g_mcu_flashing) {
+        server.send(409, "application/json", "{\"ok\":false,\"error\":\"dryer_active\"}");
+        return;
+    }
+    if (WiFi.status() != WL_CONNECTED) {
+        server.send(400, "application/json", "{\"ok\":false,\"error\":\"wifi_required\"}");
+        return;
+    }
+    if (!g_update.checked || g_update.asset_url.length() == 0) {
+        check_github_update();
+    }
+    const String prefix = "https://github.com/Veisen/SpacePI_X4L_CFW/releases/download/";
+    if (!g_update.asset_url.startsWith(prefix) ||
+        !g_update.asset_url.endsWith("/" + String(UPDATE_ASSET_NAME))) {
+        server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid_asset_url\"}");
+        return;
+    }
+
+    Serial.printf("[UPDATE] Streaming OTA from %s\n", g_update.asset_url.c_str());
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(25000);
+    HTTPClient http;
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.setTimeout(25000);
+    if (!http.begin(client, g_update.asset_url)) {
+        server.send(500, "application/json", "{\"ok\":false,\"error\":\"http_begin_failed\"}");
+        return;
+    }
+    int code = http.GET();
+    if (code != HTTP_CODE_OK) {
+        http.end();
+        String err = String("{\"ok\":false,\"error\":\"http_") + code + "\"}";
+        server.send(502, "application/json", err);
+        return;
+    }
+
+    int len = http.getSize();
+    if (len > 0 && (len < 100000 || len > 1966080)) {
+        http.end();
+        server.send(502, "application/json", "{\"ok\":false,\"error\":\"invalid_size\"}");
+        return;
+    }
+    size_t update_size = (len > 0) ? (size_t)len : UPDATE_SIZE_UNKNOWN;
+    if (!Update.begin(update_size, U_FLASH)) {
+        http.end();
+        String err = String("{\"ok\":false,\"error\":\"") + json_escape(Update.errorString()) + "\"}";
+        server.send(500, "application/json", err);
+        return;
+    }
+
+    WiFiClient *stream = http.getStreamPtr();
+    size_t written = Update.writeStream(*stream);
+    http.end();
+    if (len > 0 && (int)written != len) {
+        Update.abort();
+        server.send(500, "application/json", "{\"ok\":false,\"error\":\"incomplete_download\"}");
+        return;
+    }
+    if (!Update.end(true) || Update.hasError()) {
+        String err = String("{\"ok\":false,\"error\":\"") + json_escape(Update.errorString()) + "\"}";
+        Update.abort();
+        server.send(500, "application/json", err);
+        return;
+    }
+
+    Serial.printf("[UPDATE] Direct OTA OK (%u bytes), rebooting...\n", (unsigned)written);
+    server.send(200, "application/json", "{\"ok\":true}");
+    delay(600);
+    ESP.restart();
+}
+
 static void send_status_json() {
     char body[1536];
     build_status_json(body, sizeof(body));
@@ -3000,6 +3074,7 @@ void setup() {
             "<div class='kv'><span class='mut' data-i18n='latestVersion'>Latest version</span><b id='latVer'>--</b></div>"
             "<div style='margin-top:10px'><span id='updState' class='pill'>--</span></div>"
             "<div id='dlLinks' style='display:none'>"
+            "<button id='instBtn' type='button' onclick='installUpd()' data-i18n='installUpdate' style='margin-bottom:8px'>Download &amp; install</button>"
             "<a id='dlAsset' class='btn warn' target='_blank' rel='noopener' data-i18n='downloadOta'>Download OTA (.bin)</a>"
             "<a id='dlRel' class='btn sec' target='_blank' rel='noopener' data-i18n='openRelease'>Open release</a></div>"
             "<button id='chkBtn' class='sec' type='button' onclick='checkUpd()' data-i18n='checkUpdates'>Check for updates</button></div>"
@@ -3023,6 +3098,7 @@ void setup() {
             "else if(u.error){st.textContent=tr('updateCheckFailed')+' ('+u.error+')';st.className='pill err';dl.style.display='none';}"
             "else if(!u.checked){st.textContent=tr('notCheckedYet');st.className='pill';dl.style.display='none';}"
             "else if(u.update_avail){st.textContent=tr('updateAvailable');st.className='pill warn';dl.style.display='block';"
+            "$('instBtn').style.display=u.asset_url?'block':'none';"
             "a.style.display=u.asset_url?'block':'none';if(u.asset_url)a.href=u.asset_url;"
             "r.href=u.release_url||'#';}"
             "else{st.textContent=tr('upToDate');st.className='pill ok';dl.style.display='none';}}"
@@ -3030,6 +3106,15 @@ void setup() {
             "async function checkUpd(){const b=$('chkBtn');b.disabled=true;b.textContent=tr('checkingUpdates');"
             "try{const u=await(await fetch('/api/update_check',{method:'POST'})).json();renderUpd(u);}catch(e){}"
             "b.disabled=false;b.textContent=tr('checkUpdates');}"
+            "async function installUpd(){"
+            "$('instBtn').disabled=true;$('chkBtn').disabled=true;$('upBtn').disabled=true;$('fwFile').disabled=true;$('backBtn').style.display='none';"
+            "setProg(tr('downloadingFw'),'',50,'');"
+            "try{const r=await fetch('/api/update_install',{method:'POST'});let res=null;try{res=await r.json();}catch(e){}"
+            "if(r.ok&&res&&res.ok){setProg(tr('verifyingReboot'),'warn',100,'');setTimeout(()=>pollBackOnline(0),3000);return;}"
+            "const err=(res&&res.error)||('HTTP '+r.status);"
+            "setProg(err==='dryer_active'?tr('stopBeforeUpdate'):(tr('updateFailed')+': '+err),'err',0,'');"
+            "}catch(e){setProg(tr('updateFailed'),'err',0,'');}"
+            "$('instBtn').disabled=false;$('chkBtn').disabled=false;$('upBtn').disabled=false;$('fwFile').disabled=false;}"
             "function setProg(msg,cls,pct,detail){"
             "$('progBox').className='prog-box show';"
             "$('pMsg').textContent=msg;$('pMsg').className='pmsg'+(cls?' '+cls:'');"
@@ -3143,6 +3228,7 @@ void setup() {
     server.on("/api/scan", HTTP_GET, handle_api_scan);
     server.on("/api/update_info", HTTP_GET, send_update_info_json);
     server.on("/api/update_check", HTTP_POST, handle_api_update_check);
+    server.on("/api/update_install", HTTP_POST, handle_api_update_install);
     server.on("/api/language", HTTP_ANY, handle_api_language);
     server.on("/api/unit", HTTP_ANY, handle_api_temperature_unit);
     server.on("/api/status", HTTP_GET, send_status_json);
