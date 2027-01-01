@@ -34,7 +34,8 @@ Lokální custom firmware pro **Creality Space Pi X4L**: řídicí deska s **GD3
 - Nezávislé nastavení levé (`L`) a pravé (`R`) komory, časovač, profily i lokální ovládání.
 - Výchozí limit 70 °C; volitelný High-Temp režim umožňuje až 90 °C (nouzový strop 105 °C).
 - Až 12 filamentových profilů přímo ve web UI přes dialog **+ Přidat typ / Upravit / Smazat** (bez ESP32 jsou dostupné 4 vestavěné profily).
-- Přepracované tmavé web UI: přehledné karty komor, stavové pilulky, rozbalovací **Auto-Dry a kalibrace**, sjednocené stránky `/setup` a `/update`.
+- Přepracované tmavé web UI: přehledné karty komor, stavové pilulky (`RUČNĚ` / `TISK` / `PAUZA (RH OK)`), **12h SVG graf teploty a RH**, rozbalovací **Nastavení RH pauzy** a **Auto-Dry a kalibrace**, sjednocené stránky `/setup` a `/update`.
+- Ochrana proti přesušení (`DRY_CYCLE_HOLD`): při vlhkosti ≤ cíl po 5 min (nastavitelné) se topení samo vypne a při nárůstu o hysterezi (+5 % RH po 30 s) se znovu zapne; volitelný **nepřetržitý režim** (`continuous=1`, u presetů `keep_dry`) hlídá RH až do `STOP` nebo `DRYER_PRINT_END`.
 - Lokalizace do 8 jazyků (CZ, EN, DE, PL, SK, RU, FR, ES) a přepínání **°C / °F** (synchronizované i na LCD).
 - **Bezpečnostní ochrany:** watchdog, nouzový strop komory 85 °C (105 °C High-Temp), limit NTC 140 °C, debounce chyb AHT20 (3 po sobě jdoucí chyby), ochrana `HEATER_NO_RISE` (3 min bez růstu NTC o 3 °C — už se neresetuje TTL refreshem z ESP32), zablokování `HEATER_STUCK_ON` (nárůst > 10 °C a > 60 °C u vypnuté komory po 90 s), 3s předstih a doběh ventilátorů.
 - Stav `ptc` hlásí aktivní požadavek topení (`ptc_active`) bez artefaktů z 2s softwarového PWM okna.
@@ -111,11 +112,14 @@ Po instalaci bootloaderu do GD32 stačí nahrávat `spacepi_x4l_esp32_ota.bin` p
 ```text
 GET  /api/status
 GET  /api/presets
-POST /api/set?zone=L&target=60&minutes=240&fan=1&rh_finish=0&rh_target=20
+POST /api/set?zone=L&target=60&minutes=240&fan=1&rh_finish=1&rh_target=20&source=manual&continuous=0
 POST /api/stop?zone=L
 POST /api/auto?zone=L&enable=1&rh=25&target=60&minutes=180
 POST /api/cal?zone=L&temp_offset=1.2&rh_offset=-3.0
-POST /api/preset?slot=4&label=NYLON&target=65&minutes=360&rh_finish=1&rh_target=20
+POST /api/preset?slot=4&label=NYLON&target=65&minutes=360&rh_finish=1&rh_target=20&keep_dry=1
+GET  /api/history
+GET  /api/rh_cfg
+POST /api/rh_cfg?pause_s=300&hyst_pct=5&resume_s=30
 POST /api/preset_delete?slot=4
 POST /api/language?lang=cs
 POST /api/unit?unit=C

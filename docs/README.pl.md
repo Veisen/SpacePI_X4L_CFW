@@ -16,7 +16,8 @@ Lokalne custom firmware dla **Creality Space Pi X4L**: kontroler **GD32F303CB** 
 - Niezależne sterowanie lewą (`L`) i prawą (`R`) komorą (temperatura, czas, profile, przyciski LCD).
 - Domyślny limit 70 °C; opcjonalny tryb High-Temp do 90 °C (limit awaryjny 105 °C).
 - Do 12 profili filamentów zarządzanych przez okno **+ Dodaj typ / Edytuj / Usuń** w panelu WWW.
-- Odświeżony ciemny panel webowy, statusy w formie etykiet, zwijana sekcja **Auto-Dry i kalibracja** oraz spójne strony `/setup` i `/update`.
+- Odświeżony ciemny panel webowy, statusy w formie etykiet (`RĘCZNIE` / `DRUK` / `PAUZA (RH OK)`), **12-godzinny wykres SVG**, zwijane sekcje **Ustawienia pauzy RH** i **Auto-Dry i kalibracja** oraz spójne strony `/setup` i `/update`.
+- Ochrona przed przesuszeniem (`DRY_CYCLE_HOLD`): wstrzymuje grzanie po 5 min przy RH ≤ cel (konfigurowalne) i wznawia po wzroście o histerezę (+5% przez 30 s); opcjonalny **tryb ciągły** (`continuous=1` / `keep_dry`).
 - 8 języków (CZ, EN, DE, PL, SK, RU, FR, ES) oraz globalny wybór **°C / °F** (synchronizowany z LCD).
 - **Zabezpieczenia:** watchdog, odcięcie komory 85 °C / 105 °C, limit NTC 140 °C, debounce błędów AHT20 (3 kolejne błędy), `HEATER_NO_RISE`, zatrzask `HEATER_STUCK_ON`, wyprzedzenie i wybieg wentylatorów.
 

@@ -146,6 +146,15 @@ class KlipperMoonrakerIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.requests,
             ["/api/set?target=85.0&minutes=180&fan=1&rh_finish=1&rh_target=18.5&zone=1"],
         )
+        await self.dryer.dryer_start(
+            zone="L", target=60, minutes=120, source="print", continuous=1
+        )
+        self.assertEqual(
+            self.requests[-1],
+            "/api/set?target=60.0&minutes=120&fan=1&rh_finish=0&continuous=1&source=print&zone=0",
+        )
+        with self.assertRaisesRegex(ValueError, "source"):
+            await self.dryer.dryer_start(zone="L", target=60, source="bogus")
 
     async def test_dryer_standby_remote_method(self):
         self.assertIn("dryer_standby", self.config.server.remote_methods)
@@ -284,6 +293,33 @@ class HttpDryerStatusTests(unittest.TestCase):
         self.assertEqual(status["fault_str"], "OVERTEMP")
         self.assertEqual(status["ntc_c"], 88.0)
 
+        hold_payload = {
+            "online": True,
+            "zones": [
+                {
+                    "active": True,
+                    "temp_c": 58.0,
+                    "rh_pct": 18.0,
+                    "target_c": 60.0,
+                    "ptc": False,
+                    "fan": False,
+                    "ntc_c": 42.0,
+                    "phase": "HOLD",
+                    "source": "PRINT",
+                    "continuous": True,
+                    "fault": 0,
+                    "fault_str": "NONE",
+                    "remaining_s": 0,
+                }
+            ],
+        }
+        heater._apply_status_payload(hold_payload, now=102.0)
+        with patch("klipper.http_dryer.time.monotonic", return_value=102.0):
+            hold_status = heater.get_status(102.0)
+        self.assertEqual(hold_status["phase"], "HOLD")
+        self.assertEqual(hold_status["source"], "PRINT")
+        self.assertTrue(hold_status["continuous"])
+
     def test_register_pin_config_sets_access_tracking_and_status(self):
         class FakeConfigFile:
             def __init__(self):
@@ -348,13 +384,22 @@ class HttpDryerStatusTests(unittest.TestCase):
         heater._optimistic_until = 0.0
         heater.rh_finish = True
         heater.rh_target = 22.5
+        heater.continuous = False
         posted = []
         heater._post_async = posted.append
 
         heater.set_temp(55.0)
         self.assertEqual(
             posted,
-            ["/api/set?zone=1&target=55.0&minutes=240&fan=1&rh_finish=1&rh_target=22.5"],
+            ["/api/set?zone=1&target=55.0&minutes=240&fan=1&source=manual&rh_finish=1&rh_target=22.5"],
+        )
+        posted.clear()
+        heater.rh_finish = False
+        heater.continuous = True
+        heater.set_temp(55.0)
+        self.assertEqual(
+            posted,
+            ["/api/set?zone=1&target=55.0&minutes=240&fan=1&source=manual&rh_finish=0&continuous=1"],
         )
 
 

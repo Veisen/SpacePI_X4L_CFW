@@ -312,14 +312,45 @@ static const char *lcd_sensor_label(void) {
 
 static const char *lcd_preheat_label(void) {
     switch (s_language) {
-        case LCD_LANG_CS: return "PRED";
-        case LCD_LANG_DE: return "PREH";
-        case LCD_LANG_PL: return "PODGR";
-        case LCD_LANG_SK: return "PREDH";
-        case LCD_LANG_RU: return "NAGRE";
+        case LCD_LANG_CS:
+        case LCD_LANG_SK: return "OHREV";
+        case LCD_LANG_DE: return "HEIZ";
+        case LCD_LANG_PL: return "GRZEJ";
+        case LCD_LANG_RU: return "NAGREV";
         case LCD_LANG_FR: return "CHAUF";
         case LCD_LANG_ES: return "CALOR";
-        default:          return "PREHE";
+        default:          return "HEATUP";
+    }
+}
+
+static const char *lcd_manual_label(void) {
+    switch (s_language) {
+        case LCD_LANG_CS: return "RUCNI";
+        case LCD_LANG_SK: return "RUCNY";
+        case LCD_LANG_DE: return "HAND";
+        case LCD_LANG_PL: return "RECZNY";
+        case LCD_LANG_RU: return "RUCNOI";
+        case LCD_LANG_FR: return "PERSO";
+        case LCD_LANG_ES:
+        default:          return "USER";
+    }
+}
+
+static const char *lcd_print_label(void) {
+    switch (s_language) {
+        case LCD_LANG_SK: return "TLAC";
+        case LCD_LANG_RU: return "PECAT";
+        default:          return "PRINT";
+    }
+}
+
+static const char *lcd_hold_label(void) {
+    switch (s_language) {
+        case LCD_LANG_EN: return "HOLD";
+        case LCD_LANG_DE:
+        case LCD_LANG_FR: return "PAUSE";
+        case LCD_LANG_ES: return "PAUSA";
+        default:          return "PAUZA";
     }
 }
 
@@ -400,7 +431,9 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
 
     uint32_t disp_sec = s_preview_dur[s_disp_zone];
     if (em != LCD_EDIT_TIME && running) {
-        if (cycle->phase == DRY_CYCLE_RH_FINISH) {
+        if (cycle->continuous) {
+            disp_sec = 0u;
+        } else if (cycle->phase == DRY_CYCLE_RH_FINISH) {
             disp_sec = cycle->rh_extension_remaining_s;
         } else if (cycle_active) {
             disp_sec = cycle->remaining_s;
@@ -477,6 +510,12 @@ void lcd_panel_tick(const dryer_state_t *st, uint32_t now_ms) {
         memcpy(&s_frame_buf[14], label, 6u);
     } else if (em == LCD_EDIT_RH_TARGET) {
         lcd_encode_text(s_frame_buf, lcd_rh_set_label());
+    } else if (cycle_active && cycle->phase == DRY_CYCLE_HOLD) {
+        lcd_encode_text(s_frame_buf, lcd_hold_label());
+    } else if (cycle_active && cycle->source == DRY_SOURCE_PRINT) {
+        lcd_encode_text(s_frame_buf, lcd_print_label());
+    } else if (cycle_active && cycle->source == DRY_SOURCE_MANUAL) {
+        lcd_encode_text(s_frame_buf, lcd_manual_label());
     } else if (cycle_active && cycle->phase == DRY_CYCLE_PREHEAT) {
         lcd_encode_text(s_frame_buf, lcd_preheat_label());
     } else if (running || em != LCD_EDIT_NONE) {

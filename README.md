@@ -55,9 +55,10 @@ The GD32 is the authority for heater outputs and safety. The ESP32 supplies netw
 
 - Independent left/right chamber targets, timers, profiles, local controls, and status.
 - Default target limit is 70 °C; optional high-temperature mode allows up to 90 °C.
-- Preheating completes after the target is stable for 30 seconds. Optional humidity finish requires the RH target to remain satisfied for 5 minutes and has a 4-hour extension limit.
+- Preheating completes after the target is stable for 30 seconds. Optional anti-overdry **RH hold** (`HOLD` / `PAUZA`, enabled by default for manual starts) pauses heating after RH stays ≤ target for 5 minutes (configurable) and resumes when RH rises by the configured hysteresis (+5% for 30 s by default). At timer end, if RH is still above target, an optional RH-finish extension runs up to 4 hours.
+- Optional **continuous mode** (`continuous=1`, or per-preset **Keep dry**) monitors humidity indefinitely until stopped manually or by `DRYER_PRINT_END` (used by default in `DRYER_PRINT_START MODE=DRY`).
 - Up to 12 user-configured filament profiles managed directly in the web UI via **+ Add type / Edit / Delete** modal (with 4 built-in profiles when the ESP32 is disconnected).
-- Redesigned dark web UI with status pills, one-click profile quick-start chips, collapsible **Auto-Dry & calibration** settings, and unified `/setup` and `/update` pages.
+- Redesigned dark web UI with status pills (`MANUAL` / `PRINT` / `HOLD (RH OK)`), one-click profile quick-start chips, a lightweight **12-hour temperature & RH SVG history graph**, collapsible **RH hold** and **Auto-Dry & calibration** settings, and unified `/setup` and `/update` pages.
 - Full UI localization in Czech, English, German, Polish, Slovak, Russian, French, and Spanish. LCD labels use short transliterations where the 7-segment display supports them.
 - Device-wide °C / °F selection stored on the ESP32 and synchronized to the GD32 LCD.
 - ESP32 OTA uploads embed and automatically flash the matching GD32 application over UART when the version differs.
@@ -94,16 +95,19 @@ GET  /api/unit
 POST /api/unit?unit=F
 GET  /api/status
 GET  /api/presets
-POST /api/set?zone=L&target=60&minutes=240&fan=1&rh_finish=0&rh_target=20
+GET  /api/history
+GET  /api/rh_cfg
+POST /api/rh_cfg?pause_s=300&hyst_pct=5&resume_s=30
+POST /api/set?zone=L&target=60&minutes=240&fan=1&rh_finish=1&rh_target=20&source=manual&continuous=0
 POST /api/stop?zone=L
 POST /api/auto?zone=L&enable=1&rh=25&target=60&minutes=180
 POST /api/cal?zone=L&temp_offset=1.2&rh_offset=-3.0
-POST /api/preset?slot=4&label=NYLON&target=65&minutes=360&rh_finish=1&rh_target=20
+POST /api/preset?slot=4&label=NYLON&target=65&minutes=360&rh_finish=1&rh_target=20&keep_dry=1
 POST /api/preset_delete?slot=4
 POST /api/preset_count?count=6
 ```
 
-When MQTT is configured, status is published to `<mqtt_base>/status` and profiles to `<mqtt_base>/presets`. Commands use `<mqtt_base>/L/set` and `<mqtt_base>/R/set`; calibration uses `<mqtt_base>/L/cal/set` with payload `1.2,-3.0`; profile count uses `<mqtt_base>/preset/count/set`; a profile uses `<mqtt_base>/preset/4/set` with payload `NYLON,65,360,1,20`.
+When MQTT is configured, status is published to `<mqtt_base>/status`, profiles to `<mqtt_base>/presets`, and lifecycle events (`DRY_DONE`, `HOLD_ENTER`, `HOLD_RESUME`, `FAULT`) to `<mqtt_base>/event`. Commands use `<mqtt_base>/L/set` and `<mqtt_base>/R/set`; calibration uses `<mqtt_base>/L/cal/set` with payload `1.2,-3.0`; profile count uses `<mqtt_base>/preset/count/set`; a profile uses `<mqtt_base>/preset/4/set` with payload `NYLON,65,360,1,20`.
 
 ## Wiring
 

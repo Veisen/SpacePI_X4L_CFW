@@ -2,7 +2,7 @@
 
 **Jazyky:** [English](lcd-guide-en.md) | Čeština | [Deutsch](lcd-guide-de.md) | [Polski](lcd-guide-pl.md)
 
-Tento návod popisuje tlačítka na panelu **Space Pi X4L** a údaje na segmentovém LCD přesně podle aktuálního firmwaru (`X4L-1.4.7`). ESP32 není pro místní ovládání nutný; pokud je připojený, průběžně synchronizuje jazyk, jednotku teploty, profily i kalibraci.
+Tento návod popisuje tlačítka na panelu **Space Pi X4L** a údaje na segmentovém LCD přesně podle aktuálního firmwaru (`X4L-1.4.14`). ESP32 není pro místní ovládání nutný; pokud je připojený, průběžně synchronizuje jazyk, jednotku teploty, profily, kalibraci i nastavení RH pauzy.
 
 Před otevřením sušičky ji vždy odpoj ze síťového napájení.
 
@@ -32,11 +32,11 @@ U běžící komory se změna pomocí `+` / `−` použije okamžitě (buď se p
 - **Teplota a `°C` / `°F`** ukazují aktuální teplotu z AHT20 (při úpravě teploty nebo profilu náhled cílové teploty).
 - **RH (%)** ukazuje relativní vlhkost (při úpravě cílové vlhkosti blikající cíl; během fáze doušušování podle RH hodnota bliká).
 - **Čas (`HH:MM:SS`)**:
-  - při **předehřevu** (`PRED`) zobrazuje nastavenou délku cyklu (odpočet začne po 30 s stabilního dosažení cíle),
-  - při **sušení** zobrazuje zbývající dobu sušení,
+  - při **předehřevu** (`OHrEU`) zobrazuje nastavenou délku cyklu (odpočet začne po 30 s stabilního dosažení cíle),
+  - při **sušení** a v **RH pauze** (`PAUZA`) zobrazuje zbývající dobu cyklu (v nepřetržitém režimu `continuous=1` ukazuje `00:00:00`),
   - při **doušušování podle RH** zobrazuje zbývající limit prodloužení (až 4 hodiny).
-- **Animovaný 7dílný indikátor** běží plynule vždy, když je topení aktivně požadováno (`ptc_active`) jak při předehřevu, tak při sušení.
-- **Textový popisek (6 znaků)** ukazuje název profilu, `PRED` při předehřevu, `RH-ON`/`RH-OFF`, `RH CIL` nebo `CIDLO` při chybě čidla (chyba AHT20 se vyhodnotí až po 3 po sobě jdoucích neplatných čteních). Kvůli limitu 7segmentového displeje se nepoužívá diakritika a některá písmena (`K`, `M`, `W`, `X`) se zobrazí jako `-`.
+- **Animovaný 7dílný indikátor** běží plynule vždy, když je topení aktivně požadováno (`ptc_active`) jak při předehřevu, tak při sušení. V pauze (`PAUZA`) je topení vypnuté.
+- **Textový popisek (6 znaků)** ukazuje název profilu, `OHrEU` při předehřevu presetu, `rUCnI` při ručním startu, `PrInt` při spuštění z tiskového makra, `PAUZA` při ochraně proti přesušení (RH ≤ cíl), `RH-ON`/`RH-OFF`, `RH CIL` nebo `CIDLO` při chybě čidla (chyba AHT20 se vyhodnotí až po 3 po sobě jdoucích neplatných čteních). Kvůli limitu 7segmentového displeje se nepoužívá diakritika a některá písmena (`K`, `M`, `W`, `X`) se zobrazí jako `-`.
 - Zablokovaná bezpečnostní chyba **`HEATER_STUCK_ON`** se nedá zrušit tlačítky — nejprve zkontroluj hardware topení/spínání a poté zařízení vypni a zapni.
 
 ## Volba jazyka a jednotek °C / °F

@@ -37,6 +37,12 @@ jobs:
       - name: Install PlatformIO
         run: pip install -U platformio
 
+      - name: Run Unit Tests
+        run: |
+          python3 -m unittest discover -s tests -v
+          gcc -Wall -Wextra -Isrc/app -Itests/stubs src/app/safety.c tests/test_safety.c -lm -o /tmp/test_safety
+          /tmp/test_safety
+
       - name: Build GD32 Bootloader (0x08000000)
         run: pio run -e gd32f303cb_boot
 

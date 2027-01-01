@@ -16,7 +16,13 @@
 extern const uint8_t mcu_fw_start[] asm("_binary_mcu_fw_bin_start");
 extern const uint8_t mcu_fw_end[]   asm("_binary_mcu_fw_bin_end");
 
-static const char *EXPECTED_MCU_VER  = "X4L-1.4.10";
+static const char *EXPECTED_MCU_VER  = "X4L-1.4.14";
+
+enum DrySource : uint8_t {
+    DRY_SRC_PRESET = 0u,
+    DRY_SRC_MANUAL = 1u,
+    DRY_SRC_PRINT  = 2u
+};
 static bool        g_mcu_ver_checked = false;
 static bool        g_mcu_flashing    = false;
 static bool        g_hitemp_synced   = false;
@@ -24,6 +30,7 @@ static bool        g_standby         = false;
 static bool        g_standby_synced  = false;
 static bool        g_lcd_language_synced = false;
 static bool        g_lcd_unit_synced = false;
+static bool        g_rhcfg_synced    = false;
 static uint32_t    g_last_ver_ms     = 0;
 
 static bool flash_embedded_mcu_fw();
@@ -73,6 +80,9 @@ struct DeviceConfig {
     String   language;
     bool     fahrenheit;
     bool     hi_temp;
+    uint32_t rh_pause_s;
+    float    rh_hyst_pct;
+    uint32_t rh_resume_s;
 };
 
 /* ==================== STAV ==================== */
@@ -102,6 +112,8 @@ struct ZoneStat {
     uint32_t rh_extension_remaining_s = 0;
     float    rh_target_pct = RH_FINISH_DEFAULT_PCT;
     uint8_t  cycle_phase = 0;
+    uint8_t  cycle_source = 0;
+    bool     continuous = false;
     bool     ptc_on    = false;
     bool     fan_on    = false;
     bool     rh_valid   = false;
@@ -145,6 +157,7 @@ struct PresetConfig {
     uint32_t duration_s = 14400u;
     bool rh_finish_enabled = false;
     float rh_target_pct = RH_FINISH_DEFAULT_PCT;
+    bool keep_dry = false;
 };
 
 static ZoneStat g_z[2];
@@ -168,6 +181,22 @@ static uint32_t g_last_mqtt_ms = 0;
 static uint32_t g_last_pub_ms  = 0;
 static bool     g_pub_dirty    = false;
 static bool     g_presets_dirty = true;
+
+static constexpr uint16_t HIST_CAP = 180u;            /* 180 * 4 min = 12 h */
+static constexpr uint32_t HIST_INTERVAL_MS = 240000u; /* 4 min */
+struct HistSample {
+    int16_t temp_dC;
+    uint8_t rh_pct;
+    uint8_t phase;
+};
+static HistSample g_hist[2][HIST_CAP];
+static uint16_t   g_hist_head = 0u;
+static uint16_t   g_hist_count = 0u;
+static uint32_t   g_hist_last_ms = 0u;
+static bool       g_hist_started = false;
+static bool       g_evt_init[2] = { false, false };
+static uint8_t    g_evt_prev_phase[2] = { 0u, 0u };
+static uint8_t    g_evt_prev_fault[2] = { 0u, 0u };
 
 struct UpdateInfo {
     bool     checked     = false;
@@ -259,7 +288,16 @@ static void load_config() {
     g_cfg.language   = prefs.getString("lang", "cs");
     g_cfg.fahrenheit = prefs.getBool("unit_f", false);
     g_cfg.hi_temp   = prefs.getBool("hi_temp", false);
+    g_cfg.rh_pause_s  = prefs.getUInt("rh_ps", 300u);
+    g_cfg.rh_hyst_pct = prefs.getFloat("rh_hy", 5.0f);
+    g_cfg.rh_resume_s = prefs.getUInt("rh_rs", 30u);
     prefs.end();
+
+    if (g_cfg.rh_pause_s < 30u || g_cfg.rh_pause_s > 3600u) g_cfg.rh_pause_s = 300u;
+    if (!isfinite(g_cfg.rh_hyst_pct) || g_cfg.rh_hyst_pct < 1.0f || g_cfg.rh_hyst_pct > 20.0f) {
+        g_cfg.rh_hyst_pct = 5.0f;
+    }
+    if (g_cfg.rh_resume_s < 10u || g_cfg.rh_resume_s > 600u) g_cfg.rh_resume_s = 30u;
 
     if (g_cfg.hostname.length() == 0) g_cfg.hostname = DEFAULT_HOSTNAME;
     if (g_cfg.mqtt_base.length() == 0) g_cfg.mqtt_base = "dryer";
@@ -388,6 +426,8 @@ static bool save_preset_cfg(uint8_t index, bool save_count) {
     if (prefs.putBool(key, g_presets[index].rh_finish_enabled) == 0u) ok = false;
     snprintf(key, sizeof(key), "rt%u", index);
     if (prefs.putFloat(key, g_presets[index].rh_target_pct) == 0u) ok = false;
+    snprintf(key, sizeof(key), "kd%u", index);
+    if (prefs.putBool(key, g_presets[index].keep_dry) == 0u) ok = false;
     if (save_count && prefs.putUInt("count", g_preset_count) == 0u) ok = false;
     prefs.end();
     return ok;
@@ -427,6 +467,8 @@ static void load_preset_cfg() {
         g_presets[i].rh_finish_enabled = prefs.getBool(key, fallback.rh_finish_enabled);
         snprintf(key, sizeof(key), "rt%u", i);
         g_presets[i].rh_target_pct = prefs.getFloat(key, fallback.rh_target_pct);
+        snprintf(key, sizeof(key), "kd%u", i);
+        g_presets[i].keep_dry = prefs.getBool(key, fallback.keep_dry);
         if (!preset_config_valid(g_presets[i])) {
             Serial.printf("[PRESET] Invalid saved profile %u; using its default\n",
                           (unsigned int)(i + 1u));
@@ -438,7 +480,7 @@ static void load_preset_cfg() {
 
 static bool set_preset_config(uint8_t index, const char *label, float target_c,
                               uint32_t duration_s, bool rh_finish_enabled,
-                              float rh_target_pct) {
+                              float rh_target_pct, bool keep_dry = false) {
     if (index >= PRESET_MAX_COUNT || label == nullptr || !isfinite(target_c) ||
         target_c < 35.0f || target_c > max_target_c() ||
         duration_s < 1800u || duration_s > 86400u ||
@@ -462,6 +504,7 @@ static bool set_preset_config(uint8_t index, const char *label, float target_c,
     updated.duration_s = duration_s;
     updated.rh_finish_enabled = rh_finish_enabled;
     updated.rh_target_pct = roundf(rh_target_pct * 10.0f) * 0.1f;
+    updated.keep_dry = keep_dry;
 
     PresetConfig previous = g_presets[index];
     uint8_t previous_count = g_preset_count;
@@ -629,7 +672,16 @@ static const char *cycle_phase_to_str(uint8_t phase) {
         case 1: return "PREHEAT";
         case 2: return "DRYING";
         case 3: return "RH_FINISH";
+        case 4: return "HOLD";
         default: return "IDLE";
+    }
+}
+
+static const char *cycle_source_to_str(uint8_t source) {
+    switch (source) {
+        case DRY_SRC_MANUAL: return "MANUAL";
+        case DRY_SRC_PRINT:  return "PRINT";
+        default:             return "PRESET";
     }
 }
 
@@ -680,10 +732,11 @@ static bool sync_next_preset_step() {
     char cmd[80];
     if (g_preset_sync_idx < g_preset_count) {
         const PresetConfig &preset = g_presets[g_preset_sync_idx];
-        snprintf(cmd, sizeof(cmd), "PSET %u %s %.1f %lu %u %.1f",
+        snprintf(cmd, sizeof(cmd), "PSET %u %s %.1f %lu %u %.1f %u",
                  (unsigned int)g_preset_sync_idx, preset.label, preset.target_c,
                  (unsigned long)preset.duration_s,
-                 preset.rh_finish_enabled ? 1u : 0u, preset.rh_target_pct);
+                 preset.rh_finish_enabled ? 1u : 0u, preset.rh_target_pct,
+                 preset.keep_dry ? 1u : 0u);
         gd32_send(cmd);
         g_preset_sync_idx++;
         return true;
@@ -715,6 +768,70 @@ static bool set_sensor_calibration(uint8_t ch, float temp_offset_c,
 static void gd32_sync_hitemp() {
     gd32_send(g_cfg.hi_temp ? "HITEMP 1" : "HITEMP 0");
     g_hitemp_synced = true;
+}
+
+static void gd32_sync_rhcfg() {
+    char cmd[48];
+    snprintf(cmd, sizeof(cmd), "RHCFG %lu %.1f %lu",
+             (unsigned long)g_cfg.rh_pause_s, g_cfg.rh_hyst_pct,
+             (unsigned long)g_cfg.rh_resume_s);
+    gd32_send(cmd);
+    g_rhcfg_synced = true;
+}
+
+static void history_record_if_due(uint32_t now_ms) {
+    if (g_hist_started && (now_ms - g_hist_last_ms) < HIST_INTERVAL_MS) return;
+    g_hist_started = true;
+    g_hist_last_ms = now_ms;
+    for (uint8_t i = 0u; i < 2u; i++) {
+        int32_t td = (int32_t)roundf(g_z[i].temp_c * 10.0f);
+        if (td < -400) td = -400;
+        if (td > 1999) td = 1999;
+        int32_t rh = (int32_t)roundf(g_z[i].rh_pct);
+        if (rh < 0) rh = 0;
+        if (rh > 100) rh = 100;
+        g_hist[i][g_hist_head].temp_dC = (int16_t)td;
+        g_hist[i][g_hist_head].rh_pct  = (uint8_t)rh;
+        g_hist[i][g_hist_head].phase   = g_z[i].cycle_phase;
+    }
+    g_hist_head = (uint16_t)((g_hist_head + 1u) % HIST_CAP);
+    if (g_hist_count < HIST_CAP) g_hist_count++;
+}
+
+static void mqtt_emit_event(uint8_t ch, const char *event) {
+    if (!g_mqtt_configured || !mqtt.connected()) return;
+    char body[160];
+    snprintf(body, sizeof(body),
+             "{\"zone\":\"%s\",\"event\":\"%s\",\"temp_c\":%.1f,\"rh_pct\":%.1f,\"fault\":%u,\"fault_str\":\"%s\"}",
+             ch == 0u ? "L" : "R", event, g_z[ch].temp_c, g_z[ch].rh_pct,
+             (unsigned int)g_z[ch].fault, fault_to_str(g_z[ch].fault));
+    String topic = g_cfg.mqtt_base + "/event";
+    mqtt.publish(topic.c_str(), body, false);
+}
+
+static void mqtt_check_transitions(uint8_t ch) {
+    uint8_t ph = g_z[ch].cycle_phase;
+    uint8_t fl = g_z[ch].fault;
+    if (!g_evt_init[ch]) {
+        g_evt_init[ch] = true;
+        g_evt_prev_phase[ch] = ph;
+        g_evt_prev_fault[ch] = fl;
+        return;
+    }
+    uint8_t pp = g_evt_prev_phase[ch];
+    uint8_t pf = g_evt_prev_fault[ch];
+    g_evt_prev_phase[ch] = ph;
+    g_evt_prev_fault[ch] = fl;
+
+    if (fl != 0u && fl != pf) {
+        mqtt_emit_event(ch, "FAULT");
+    } else if (ph == 4u && pp != 4u) {
+        mqtt_emit_event(ch, "HOLD_ENTER");
+    } else if (pp == 4u && (ph == 1u || ph == 2u)) {
+        mqtt_emit_event(ch, "HOLD_RESUME");
+    } else if (ph == 0u && pp != 0u && fl == 0u) {
+        mqtt_emit_event(ch, "DRY_DONE");
+    }
 }
 
 static void apply_standby_mode(bool en, bool notify_gd32 = true) {
@@ -752,11 +869,14 @@ static void gd32_push_zone(uint8_t ch, float target_c, uint32_t ttl_s, bool fan_
 }
 
 static void gd32_start_cycle(uint8_t ch, float target_c, uint32_t duration_s,
-                             bool fan_on, bool rh_finish_enabled, float rh_target_pct) {
-    char cmd[96];
-    snprintf(cmd, sizeof(cmd), "RUNZ %u %.1f %lu %u %u %.1f",
+                             bool fan_on, bool rh_finish_enabled, float rh_target_pct,
+                             uint8_t source = DRY_SRC_PRESET,
+                             bool continuous = false) {
+    char cmd[112];
+    snprintf(cmd, sizeof(cmd), "RUNZ %u %.1f %lu %u %u %.1f %u %u",
              (unsigned int)ch, target_c, (unsigned long)duration_s,
-             fan_on ? 1u : 0u, rh_finish_enabled ? 1u : 0u, rh_target_pct);
+             fan_on ? 1u : 0u, rh_finish_enabled ? 1u : 0u, rh_target_pct,
+             (unsigned int)source, continuous ? 1u : 0u);
     gd32_send(cmd);
 }
 
@@ -798,7 +918,9 @@ static void stop_all() {
 }
 
 static void start_zone(uint8_t ch, float target_c, uint32_t duration_s, bool fan_on,
-                       bool rh_finish_enabled, float rh_target_pct) {
+                       bool rh_finish_enabled, float rh_target_pct,
+                       uint8_t source = DRY_SRC_PRESET,
+                       bool continuous = false) {
     if (ch >= 2u) return;
     if (!isfinite(target_c)) {
         Serial.println("[CMD] Rejected non-finite target");
@@ -830,9 +952,11 @@ static void start_zone(uint8_t ch, float target_c, uint32_t duration_s, bool fan
     g_plan[ch].rh_finish_enabled = rh_finish_enabled;
     g_plan[ch].rh_target_pct = rh_target_pct;
     g_plan[ch].gd32_managed = true;
+    g_z[ch].cycle_source = source;
+    g_z[ch].continuous = continuous;
 
     gd32_start_cycle(ch, g_plan[ch].target_c, duration_s, g_plan[ch].fan_on,
-                     rh_finish_enabled, rh_target_pct);
+                     rh_finish_enabled, rh_target_pct, source, continuous);
     g_pub_dirty = true;
 }
 
@@ -912,12 +1036,12 @@ static size_t build_status_json(char *buf, size_t len) {
         "\"zones\":["
         "{\"id\":0,\"name\":\"L\",\"active\":%s,\"temp_c\":%.1f,\"rh_pct\":%.1f,\"target_c\":%.1f,"
         "\"remaining_s\":%lu,\"gd32_ttl_s\":%lu,\"ptc\":%s,\"fan\":%s,\"fault\":%u,\"fault_str\":\"%s\",\"ntc_c\":%s,"
-        "\"phase\":\"%s\",\"rh_finish\":%s,\"rh_target\":%.1f,\"rh_valid\":%s,\"rh_stable_s\":%lu,"
+        "\"phase\":\"%s\",\"source\":\"%s\",\"continuous\":%s,\"rh_finish\":%s,\"rh_target\":%.1f,\"rh_valid\":%s,\"rh_stable_s\":%lu,"
         "\"temp_cal_offset_c\":%.1f,\"rh_cal_offset_pct\":%.1f,"
         "\"auto\":%s,\"auto_rh\":%.0f,\"auto_t\":%.0f},"
         "{\"id\":1,\"name\":\"R\",\"active\":%s,\"temp_c\":%.1f,\"rh_pct\":%.1f,\"target_c\":%.1f,"
         "\"remaining_s\":%lu,\"gd32_ttl_s\":%lu,\"ptc\":%s,\"fan\":%s,\"fault\":%u,\"fault_str\":\"%s\",\"ntc_c\":%s,"
-        "\"phase\":\"%s\",\"rh_finish\":%s,\"rh_target\":%.1f,\"rh_valid\":%s,\"rh_stable_s\":%lu,"
+        "\"phase\":\"%s\",\"source\":\"%s\",\"continuous\":%s,\"rh_finish\":%s,\"rh_target\":%.1f,\"rh_valid\":%s,\"rh_stable_s\":%lu,"
         "\"temp_cal_offset_c\":%.1f,\"rh_cal_offset_pct\":%.1f,"
         "\"auto\":%s,\"auto_rh\":%.0f,\"auto_t\":%.0f}"
         "]}",
@@ -931,7 +1055,9 @@ static size_t build_status_json(char *buf, size_t len) {
         (unsigned long)g_plan[0].remaining_s, (unsigned long)g_z[0].ttl_s,
         g_z[0].ptc_on ? "true" : "false", g_z[0].fan_on ? "true" : "false",
         (unsigned int)g_z[0].fault, fault_to_str(g_z[0].fault), ntc[0],
-        cycle_phase_to_str(g_z[0].cycle_phase), g_z[0].rh_finish_enabled ? "true" : "false",
+        cycle_phase_to_str(g_z[0].cycle_phase), cycle_source_to_str(g_z[0].cycle_source),
+        g_z[0].continuous ? "true" : "false",
+        g_z[0].rh_finish_enabled ? "true" : "false",
         g_z[0].rh_target_pct, g_z[0].rh_valid ? "true" : "false",
         (unsigned long)g_z[0].rh_stable_s,
         g_sensor_cal[0].temp_offset_c, g_sensor_cal[0].rh_offset_pct,
@@ -940,7 +1066,9 @@ static size_t build_status_json(char *buf, size_t len) {
         (unsigned long)g_plan[1].remaining_s, (unsigned long)g_z[1].ttl_s,
         g_z[1].ptc_on ? "true" : "false", g_z[1].fan_on ? "true" : "false",
         (unsigned int)g_z[1].fault, fault_to_str(g_z[1].fault), ntc[1],
-        cycle_phase_to_str(g_z[1].cycle_phase), g_z[1].rh_finish_enabled ? "true" : "false",
+        cycle_phase_to_str(g_z[1].cycle_phase), cycle_source_to_str(g_z[1].cycle_source),
+        g_z[1].continuous ? "true" : "false",
+        g_z[1].rh_finish_enabled ? "true" : "false",
         g_z[1].rh_target_pct, g_z[1].rh_valid ? "true" : "false",
         (unsigned long)g_z[1].rh_stable_s,
         g_sensor_cal[1].temp_offset_c, g_sensor_cal[1].rh_offset_pct,
@@ -957,11 +1085,11 @@ static bool build_presets_json(char *buf, size_t len) {
         const PresetConfig &preset = g_presets[i];
         n = snprintf(buf + used, len - used,
                      "%s{\"slot\":%u,\"label\":\"%s\",\"target_c\":%.1f,"
-                     "\"minutes\":%lu,\"rh_finish\":%s,\"rh_target\":%.1f}",
+                     "\"minutes\":%lu,\"rh_finish\":%s,\"rh_target\":%.1f,\"keep_dry\":%s}",
                      i == 0u ? "" : ",", (unsigned int)i, preset.label,
                      preset.target_c, (unsigned long)(preset.duration_s / 60u),
                      preset.rh_finish_enabled ? "true" : "false",
-                     preset.rh_target_pct);
+                     preset.rh_target_pct, preset.keep_dry ? "true" : "false");
         if (n < 0 || (size_t)n >= len - used) return false;
         used += (size_t)n;
     }
@@ -981,8 +1109,18 @@ static void handle_gd32_btn(const char *line) {
     int parsed = sscanf(line, "BTN APPLY %u %f %lu %u %f",
                         &ch, &temp_c, &dur_s, &rh_finish, &rh_target);
     if (parsed == 5 && ch < 2u) {
+        bool kd = false;
+        for (uint8_t i = 0u; i < g_preset_count; i++) {
+            const PresetConfig &p = g_presets[i];
+            if (fabsf(p.target_c - temp_c) < 0.2f && p.duration_s == (uint32_t)dur_s &&
+                p.rh_finish_enabled == (rh_finish != 0u) &&
+                (!p.rh_finish_enabled || fabsf(p.rh_target_pct - rh_target) < 0.2f)) {
+                kd = p.keep_dry;
+                break;
+            }
+        }
         start_zone((uint8_t)ch, temp_c, (uint32_t)dur_s, true,
-                   rh_finish != 0u, rh_target);
+                   rh_finish != 0u, rh_target, DRY_SRC_PRESET, kd);
         return;
     }
 
@@ -1058,6 +1196,14 @@ static void handle_gd32_line(const char *line, uint32_t now_ms) {
         }
         if (n == 17 || modern_status) {
             bool was_online = gd32_is_online(now_ms);
+            const char *src_tok = strstr(line, "SRC=");
+            unsigned int src_v[2] = { 0u, 0u };
+            bool has_src = (src_tok != nullptr &&
+                            sscanf(src_tok + 4, "%u,%u", &src_v[0], &src_v[1]) == 2);
+            const char *cnt_tok = strstr(line, "CNT=");
+            unsigned int cnt_v[2] = { 0u, 0u };
+            bool has_cnt = (cnt_tok != nullptr &&
+                            sscanf(cnt_tok + 4, "%u,%u", &cnt_v[0], &cnt_v[1]) == 2);
             for (uint8_t i = 0; i < 2u; i++) {
                 g_z[i].temp_c    = t[i];
                 g_z[i].rh_pct    = rh[i];
@@ -1087,15 +1233,28 @@ static void handle_gd32_line(const char *line, uint32_t now_ms) {
                     if (!stale_idle) {
                         g_plan[i].active = (phase[i] != 0u);
                         g_plan[i].start_grace_until_ms = 0u;
+                        if (phase[i] == 0u) {
+                            g_z[i].cycle_source = DRY_SRC_PRESET;
+                            g_z[i].continuous = false;
+                        } else {
+                            if (has_src && src_v[i] <= DRY_SRC_PRINT) {
+                                g_z[i].cycle_source = (uint8_t)src_v[i];
+                            }
+                            if (has_cnt) {
+                                g_z[i].continuous = (cnt_v[i] != 0u);
+                            }
+                        }
                     }
                     if (phase[i] != 0u) {
                         g_plan[i].target_c = tgt[i];
                         g_plan[i].fan_on = (fan[i] != 0u);
                         g_plan[i].rh_finish_enabled = g_z[i].rh_finish_enabled;
                         g_plan[i].rh_target_pct = rh_target[i];
-                        if (phase[i] == 1u) {
+                        if (g_z[i].continuous) {
+                            g_plan[i].remaining_s = 0u;
+                        } else if (phase[i] == 1u) {
                             g_plan[i].remaining_s = (uint32_t)cycle_duration[i];
-                        } else if (phase[i] == 2u) {
+                        } else if (phase[i] == 2u || phase[i] == 4u) {
                             g_plan[i].remaining_s = (uint32_t)cycle_remaining[i];
                         } else {
                             g_plan[i].remaining_s = (uint32_t)rh_extension[i];
@@ -1131,6 +1290,11 @@ static void handle_gd32_line(const char *line, uint32_t now_ms) {
             }
             g_last_rx_ms = now_ms;
             g_has_stat   = true;
+            if (modern_status) {
+                history_record_if_due(now_ms);
+                mqtt_check_transitions(0u);
+                mqtt_check_transitions(1u);
+            }
             if (!was_online || !g_hitemp_synced) {
                 gd32_sync_hitemp();
             }
@@ -1218,6 +1382,7 @@ static bool flash_embedded_mcu_fw() {
     g_preset_sync_idx     = 0u;
     g_lcd_language_synced = false;
     g_lcd_unit_synced     = false;
+    g_rhcfg_synced        = false;
     return true;
 }
 
@@ -1327,7 +1492,7 @@ static void mqtt_on_message(char *topic, byte *payload, unsigned int length) {
         }
         if (mins > 1440u) mins = 1440u;
         start_zone((uint8_t)ch, target, (uint32_t)mins * 60u,
-                   fan != 0u, false, RH_FINISH_DEFAULT_PCT);
+                   fan != 0u, false, RH_FINISH_DEFAULT_PCT, DRY_SRC_MANUAL);
     }
 }
 
@@ -1537,13 +1702,100 @@ static void send_status_json() {
 }
 
 static void send_presets_json() {
-    char body[1536];
+    char body[2048];
     if (!build_presets_json(body, sizeof(body))) {
         server.send(500, "application/json", "{\"error\":\"preset data too large\"}");
         return;
     }
     server.sendHeader("Access-Control-Allow-Origin", "*");
     server.send(200, "application/json", body);
+}
+
+static void send_history_json() {
+    String body;
+    body.reserve(4608);
+    body = "{\"interval_s\":";
+    body += String(HIST_INTERVAL_MS / 1000u);
+    body += ",\"z\":[";
+    uint16_t start = (g_hist_count < HIST_CAP) ? 0u : g_hist_head;
+    for (uint8_t ch = 0u; ch < 2u; ch++) {
+        if (ch > 0u) body += ',';
+        body += "{\"t\":[";
+        for (uint16_t k = 0u; k < g_hist_count; k++) {
+            if (k > 0u) body += ',';
+            uint16_t idx = (uint16_t)((start + k) % HIST_CAP);
+            body += String(g_hist[ch][idx].temp_dC * 0.1f, 1);
+        }
+        body += "],\"rh\":[";
+        for (uint16_t k = 0u; k < g_hist_count; k++) {
+            if (k > 0u) body += ',';
+            uint16_t idx = (uint16_t)((start + k) % HIST_CAP);
+            body += String(g_hist[ch][idx].rh_pct);
+        }
+        body += "],\"p\":[";
+        for (uint16_t k = 0u; k < g_hist_count; k++) {
+            if (k > 0u) body += ',';
+            uint16_t idx = (uint16_t)((start + k) % HIST_CAP);
+            body += String(g_hist[ch][idx].phase);
+        }
+        body += "]}";
+    }
+    body += "]}";
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    server.send(200, "application/json", body);
+}
+
+static void send_rh_cfg_json() {
+    char body[128];
+    snprintf(body, sizeof(body),
+             "{\"pause_s\":%lu,\"hyst_pct\":%.1f,\"resume_s\":%lu}",
+             (unsigned long)g_cfg.rh_pause_s, g_cfg.rh_hyst_pct,
+             (unsigned long)g_cfg.rh_resume_s);
+    server.sendHeader("Access-Control-Allow-Origin", "*");
+    server.send(200, "application/json", body);
+}
+
+static bool parse_uint_arg(const char *name, uint32_t *value);
+static bool parse_finite_float_arg(const char *name, float *value);
+
+static void handle_api_rh_cfg() {
+    if (server.method() == HTTP_GET) {
+        send_rh_cfg_json();
+        return;
+    }
+    uint32_t pause_s = g_cfg.rh_pause_s;
+    uint32_t resume_s = g_cfg.rh_resume_s;
+    float hyst_pct = g_cfg.rh_hyst_pct;
+    if (server.hasArg("pause_s") && !parse_uint_arg("pause_s", &pause_s)) {
+        server.send(400, "application/json", "{\"error\":\"invalid pause_s\"}");
+        return;
+    }
+    if (server.hasArg("resume_s") && !parse_uint_arg("resume_s", &resume_s)) {
+        server.send(400, "application/json", "{\"error\":\"invalid resume_s\"}");
+        return;
+    }
+    if (server.hasArg("hyst_pct") && !parse_finite_float_arg("hyst_pct", &hyst_pct)) {
+        server.send(400, "application/json", "{\"error\":\"invalid hyst_pct\"}");
+        return;
+    }
+    if (pause_s < 30u || pause_s > 3600u ||
+        !isfinite(hyst_pct) || hyst_pct < 1.0f || hyst_pct > 20.0f ||
+        resume_s < 10u || resume_s > 600u) {
+        server.send(400, "application/json", "{\"error\":\"rh_cfg out of range\"}");
+        return;
+    }
+    g_cfg.rh_pause_s = pause_s;
+    g_cfg.rh_hyst_pct = roundf(hyst_pct * 10.0f) * 0.1f;
+    g_cfg.rh_resume_s = resume_s;
+    if (prefs.begin("dryer_cfg", false)) {
+        prefs.putUInt("rh_ps", g_cfg.rh_pause_s);
+        prefs.putFloat("rh_hy", g_cfg.rh_hyst_pct);
+        prefs.putUInt("rh_rs", g_cfg.rh_resume_s);
+        prefs.end();
+    }
+    g_rhcfg_synced = false;
+    if (gd32_is_online(millis())) gd32_sync_rhcfg();
+    send_rh_cfg_json();
 }
 
 static void handle_api_language() {
@@ -1632,18 +1884,37 @@ static void handle_api_set() {
         duration_s = mins * 60u;
     }
     bool fan = server.hasArg("fan") ? (server.arg("fan").toInt() != 0) : true;
+    uint8_t source = DRY_SRC_MANUAL;
+    if (server.hasArg("source")) {
+        String src = server.arg("source");
+        src.trim();
+        if (src.length() == 0 || src.equalsIgnoreCase("manual") || src == "1") {
+            source = DRY_SRC_MANUAL;
+        } else if (src.equalsIgnoreCase("preset") || src == "0") {
+            source = DRY_SRC_PRESET;
+        } else if (src.equalsIgnoreCase("print") || src == "2") {
+            source = DRY_SRC_PRINT;
+        } else {
+            server.send(400, "application/json", "{\"error\":\"invalid source\"}");
+            return;
+        }
+    }
+    if (!server.hasArg("rh_finish") && source == DRY_SRC_MANUAL) {
+        rh_finish = true;
+    }
+    bool continuous = server.hasArg("continuous") && (server.arg("continuous").toInt() != 0);
 
     if (server.hasArg("zone")) {
         String z = server.arg("zone");
-        if (z == "0" || z.equalsIgnoreCase("L"))      start_zone(0, target, duration_s, fan, rh_finish, rh_target);
-        else if (z == "1" || z.equalsIgnoreCase("R")) start_zone(1, target, duration_s, fan, rh_finish, rh_target);
+        if (z == "0" || z.equalsIgnoreCase("L"))      start_zone(0, target, duration_s, fan, rh_finish, rh_target, source, continuous);
+        else if (z == "1" || z.equalsIgnoreCase("R")) start_zone(1, target, duration_s, fan, rh_finish, rh_target, source, continuous);
         else {
-            start_zone(0, target, duration_s, fan, rh_finish, rh_target);
-            start_zone(1, target, duration_s, fan, rh_finish, rh_target);
+            start_zone(0, target, duration_s, fan, rh_finish, rh_target, source, continuous);
+            start_zone(1, target, duration_s, fan, rh_finish, rh_target, source, continuous);
         }
     } else {
-        start_zone(0, target, duration_s, fan, rh_finish, rh_target);
-        start_zone(1, target, duration_s, fan, rh_finish, rh_target);
+        start_zone(0, target, duration_s, fan, rh_finish, rh_target, source, continuous);
+        start_zone(1, target, duration_s, fan, rh_finish, rh_target, source, continuous);
     }
     send_status_json();
 }
@@ -1721,8 +1992,15 @@ static void handle_api_preset() {
         server.send(400, "application/json", "{\"error\":\"preset values out of range\"}");
         return;
     }
+    uint32_t keep_dry = 0u;
+    if (server.hasArg("keep_dry") &&
+        (!parse_uint_arg("keep_dry", &keep_dry) || keep_dry > 1u)) {
+        server.send(400, "application/json", "{\"error\":\"invalid keep_dry\"}");
+        return;
+    }
+    if (keep_dry != 0u) rh_finish = 1u;
     if (!set_preset_config((uint8_t)slot, label.c_str(), target, minutes * 60u,
-                           rh_finish != 0u, rh_target)) {
+                           rh_finish != 0u, rh_target, keep_dry != 0u)) {
         server.send(500, "application/json", "{\"error\":\"could not persist preset\"}");
         return;
     }
@@ -2089,6 +2367,17 @@ details[open] summary{margin-bottom:8px;color:var(--tx)}
   <div class="prof-grid" id="profGrid"></div>
 </div>
 
+<details class="card prof-card" style="padding:12px 16px" ontoggle="if(this.open)loadRhCfg()">
+  <summary data-i18n="rhHoldSettings" style="font-size:.92em">RH hold settings (anti-overdry)</summary>
+  <div class="form-row" style="margin-top:8px">
+    <label class="fld"><span data-i18n="pauseMin">Pause after (min)</span><input id="cfgPauseMin" type="number" min="0.5" max="60" step="0.5" value="5"></label>
+    <label class="fld"><span data-i18n="hystRh">Hysteresis (+% RH)</span><input id="cfgHystRh" type="number" min="1" max="20" step="0.5" value="5"></label>
+    <label class="fld"><span data-i18n="resumeSec">Resume after (s)</span><input id="cfgResumeSec" type="number" min="10" max="600" step="5" value="30"></label>
+    <button type="button" class="sec sm" onclick="saveRhCfg()" data-i18n="save">Save</button>
+    <span id="rhCfgMsg" class="pill ok" style="display:none"></span>
+  </div>
+</details>
+
 <div class="footer">
   <button class="stop" onclick="fetch('/api/stop',{method:'POST'}).then(upd)" data-i18n="stopAll">STOP ALL</button>
 </div>
@@ -2125,6 +2414,9 @@ details[open] summary{margin-bottom:8px;color:var(--tx)}
         <input id="mRhTarget" type="number" min="5" max="60" step="1" value="20" style="width:68px" disabled> <span>%</span>
       </div>
     </div>
+    <div class="chk-row">
+      <label><input id="mKeepDry" type="checkbox" onchange="if(this.checked){$('mRhOn').checked=true;$('mRhTarget').disabled=false;}"> <span data-i18n="keepDry">Keep dry (∞ / HOLD)</span></label>
+    </div>
     <div class="macts">
       <button type="button" class="sec" onclick="closeProfileModal()" data-i18n="cancel">Cancel</button>
       <button type="button" onclick="saveModalProfile()" data-i18n="save">Save</button>
@@ -2156,6 +2448,7 @@ $('zones').innerHTML=[0,1].map(i=>`
     <span class="pill">NTC: <b id="ntc${i}">--</b> <span data-temperature-unit>°C</span></span>
     <span id="ptcPill${i}" class="pill"><span>PTC: <b id="ptc${i}">OFF</b></span></span>
     <span id="fanPill${i}" class="pill"><span><span data-i18n="fan">FAN</span>: <b id="fan${i}">OFF</b></span></span>
+    <span id="srcPill${i}" class="pill" style="display:none"></span>
     <span id="rhProgPill${i}" class="pill" style="display:none"></span>
   </div>
   <div class="meta">
@@ -2171,11 +2464,21 @@ $('zones').innerHTML=[0,1].map(i=>`
       <button onclick="go(${i},$('inT${i}').value,$('inM${i}').value)" data-i18n="start">Start</button>
     </div>
     <div class="chk-row">
-      <label><input id="rhFinish${i}" type="checkbox"> <span data-i18n="rhFinishCheck">Finish at RH ≤</span></label>
+      <label><input id="rhFinish${i}" type="checkbox" checked> <span data-i18n="rhFinishCheck">Finish at RH ≤</span></label>
       <div style="display:flex;align-items:center;gap:4px"><input id="rhTarget${i}" type="number" min="5" max="60" value="20" style="width:62px"><span>%</span></div>
+    </div>
+    <div class="chk-row">
+      <label><input id="cont${i}" type="checkbox"> <span data-i18n="continuousLabel">Continuous (until STOP)</span></label>
     </div>
     <button id="stopBtn${i}" class="stop idle" onclick="fetch('/api/stop?zone=${i}',{method:'POST'}).then(upd)"><span data-i18n="stop">STOP</span> ${i?'R':'L'}</button>
   </div>
+  <details ontoggle="if(this.open)loadHistory()">
+    <summary data-i18n="historyGraph">History (12 h)</summary>
+    <div id="histBox${i}" style="margin-top:4px">
+      <svg id="histSvg${i}" viewBox="0 0 360 110" style="width:100%;height:110px;display:block;background:#0d1117;border:1px solid var(--bd);border-radius:8px"></svg>
+      <div id="histMeta${i}" style="display:flex;justify-content:space-between;font-size:.74em;color:var(--mut);margin-top:4px"></div>
+    </div>
+  </details>
   <details>
     <summary data-i18n="advancedSettings">Auto-Dry & calibration</summary>
     <div class="adv-grp">
@@ -2230,13 +2533,13 @@ function fmtDur(mins){
   return h?(m?`${h}h ${m}m`:`${h}h`):`${m}m`;
 }
 function go(z,t,m){
-  const rhOn=$('rhFinish'+z).checked?1:0, rh=$('rhTarget'+z).value;
-  fetch(`/api/set?zone=${z}&target=${temperatureToC(Number(t))}&minutes=${m}&fan=1&rh_finish=${rhOn}&rh_target=${rh}`,{method:'POST'}).then(upd);
+  const rhOn=$('rhFinish'+z).checked?1:0, rh=$('rhTarget'+z).value, cont=$('cont'+z).checked?1:0;
+  fetch(`/api/set?zone=${z}&target=${temperatureToC(Number(t))}&minutes=${m}&fan=1&rh_finish=${rhOn}&rh_target=${rh}&source=manual&continuous=${cont}`,{method:'POST'}).then(upd);
 }
 function goPreset(z,idx){
   const p=presetData[idx];
   if(!p)return;
-  fetch(`/api/set?zone=${z}&target=${p.target_c}&seconds=${p.minutes*60}&fan=1&rh_finish=${p.rh_finish?1:0}&rh_target=${p.rh_target}`,{method:'POST'}).then(upd);
+  fetch(`/api/set?zone=${z}&target=${p.target_c}&seconds=${p.minutes*60}&fan=1&rh_finish=${p.rh_finish?1:0}&rh_target=${p.rh_target}&source=preset&continuous=${p.keep_dry?1:0}`,{method:'POST'}).then(upd);
 }
 function openProfileModal(slot){
   editingSlot=slot;
@@ -2251,6 +2554,7 @@ function openProfileModal(slot){
     $('mRhOn').checked=false;
     $('mRhTarget').value=20;
     $('mRhTarget').disabled=true;
+    $('mKeepDry').checked=false;
   }else{
     const p=presetData[slot];
     if(!p)return;
@@ -2260,6 +2564,7 @@ function openProfileModal(slot){
     $('mRhOn').checked=!!p.rh_finish;
     $('mRhTarget').value=p.rh_target.toFixed(0);
     $('mRhTarget').disabled=!p.rh_finish;
+    $('mKeepDry').checked=!!p.keep_dry;
   }
   $('profModal').classList.add('open');
   setTimeout(()=>$('mLabel').focus(),50);
@@ -2272,6 +2577,7 @@ async function saveModalProfile(){
   const minutes=parseInt($('mMinutes').value,10);
   const rhOn=$('mRhOn').checked?1:0;
   const rh=Math.round(Number($('mRhTarget').value)*10)/10;
+  const kd=$('mKeepDry').checked?1:0;
   if(!label||label.length>6){showModalErr(tr('nameHint'));return;}
   if(!Number.isFinite(targetC)||targetC<35||targetC>maxTempC){
     showModalErr(`${temperatureFromC(35).toFixed(0)}–${temperatureFromC(maxTempC).toFixed(0)} ${temperatureUnitSymbol()}`);return;
@@ -2281,7 +2587,7 @@ async function saveModalProfile(){
   const slot=editingSlot<0?presetData.length:editingSlot;
   if(slot>=12){showModalErr('Max 12');return;}
   try{
-    const r=await fetch(`/api/preset?slot=${slot}&label=${encodeURIComponent(label)}&target=${targetC}&minutes=${minutes}&rh_finish=${rhOn}&rh_target=${rh}`,{method:'POST'});
+    const r=await fetch(`/api/preset?slot=${slot}&label=${encodeURIComponent(label)}&target=${targetC}&minutes=${minutes}&rh_finish=${rhOn}&rh_target=${rh}&keep_dry=${kd}`,{method:'POST'});
     if(!r.ok){showModalErr(tr('presetSaveFailed'));return;}
     closeProfileModal();
     upd();
@@ -2303,8 +2609,8 @@ function renderPresets(p){
   [0,1].forEach(z=>{
     const cur=lastZones[z]||{};
     $('presetButtons'+z).innerHTML=presetData.map((it,i)=>{
-      const match=cur.active&&Math.abs(cur.target_c-it.target_c)<0.3;
-      const rhTxt=it.rh_finish?` · ≤${it.rh_target.toFixed(0)}%`:'';
+      const match=cur.active&&(!cur.source||cur.source==='PRESET')&&Math.abs(cur.target_c-it.target_c)<0.3;
+      const rhTxt=it.rh_finish?` · ≤${it.rh_target.toFixed(0)}%${it.keep_dry?' ∞':''}`:'';
       return `<button class="qbtn${match?' act':''}" onclick="goPreset(${z},${i})">${it.label}<span>${temperatureFromC(it.target_c).toFixed(0)}${u} · ${fmtDur(it.minutes)}${rhTxt}</span></button>`;
     }).join('');
   });
@@ -2312,7 +2618,7 @@ function renderPresets(p){
     <div class="pitem">
       <div class="pitem-top">
         <span class="pitem-name">${it.label}</span>
-        ${it.rh_finish?`<span class="pill run">${tr('rhFinishShort')} ${it.rh_target.toFixed(0)}%</span>`:''}
+        ${it.rh_finish?`<span class="pill run">${tr('rhFinishShort')} ${it.rh_target.toFixed(0)}%${it.keep_dry?' ∞':''}</span>`:''}
       </div>
       <div class="pitem-meta">${temperatureFromC(it.target_c).toFixed(1)} ${u} · ${fmtDur(it.minutes)}</div>
       <div class="pitem-acts">
@@ -2369,15 +2675,27 @@ async function upd(){
       $('t'+i).textContent=temperatureFromC(z.temp_c).toFixed(1);
       $('rh'+i).textContent=z.rh_pct.toFixed(0);
       $('tgt'+i).textContent=z.active?temperatureFromC(z.target_c).toFixed(0):'--';
-      $('rem'+i).textContent=z.active?fmt(z.remaining_s):'--';
+      $('rem'+i).textContent=z.active?(z.continuous?'∞':fmt(z.remaining_s)):'--';
       const pill=$('statusPill'+i);
       if(z.fault){
         pill.textContent=z.fault<=8?tr(`fault${z.fault}`):tr('faultUnknown');
         pill.className='pill err';
       }else{
-        const pk=({PREHEAT:'preheat',DRYING:'drying',RH_FINISH:'rhFinish',IDLE:'ready'})[z.phase]||'ready';
+        const pk=({PREHEAT:'preheat',DRYING:'drying',RH_FINISH:'rhFinish',HOLD:'hold',IDLE:'ready'})[z.phase]||'ready';
         pill.textContent=tr(pk);
         pill.className='pill '+(z.phase==='PREHEAT'?'heat':(z.phase==='DRYING'||z.phase==='RH_FINISH'?'run':'ok'));
+      }
+      const srcP=$('srcPill'+i);
+      if(z.active&&z.source==='MANUAL'){
+        srcP.style.display='inline-flex';
+        srcP.className='pill run';
+        srcP.textContent=tr('sourceManual');
+      }else if(z.active&&z.source==='PRINT'){
+        srcP.style.display='inline-flex';
+        srcP.className='pill heat';
+        srcP.textContent=tr('sourcePrint');
+      }else{
+        srcP.style.display='none';
       }
       const rhP=$('rhProgPill'+i);
       if(z.rh_finish){
@@ -2396,15 +2714,70 @@ async function upd(){
       if(document.activeElement!==$('auEn'+i)) $('auEn'+i).checked=!!z.auto;
       if(document.activeElement!==$('auRh'+i)) $('auRh'+i).value=z.auto_rh;
       if(document.activeElement!==$('auT'+i)) $('auT'+i).value=temperatureFromC(z.auto_t).toFixed(1);
-      if(document.activeElement!==$('rhFinish'+i)) $('rhFinish'+i).checked=!!z.rh_finish;
-      if(document.activeElement!==$('rhTarget'+i)) $('rhTarget'+i).value=z.rh_target;
+      if(z.active&&document.activeElement!==$('rhFinish'+i)) $('rhFinish'+i).checked=!!z.rh_finish;
+      if(z.active&&document.activeElement!==$('rhTarget'+i)) $('rhTarget'+i).value=z.rh_target;
+      if(z.active&&document.activeElement!==$('cont'+i)) $('cont'+i).checked=!!z.continuous;
       if(document.activeElement!==$('tCal'+i)) $('tCal'+i).value=temperatureDeltaFromC(z.temp_cal_offset_c).toFixed(1);
       if(document.activeElement!==$('rhCal'+i)) $('rhCal'+i).value=z.rh_cal_offset_pct.toFixed(1);
     });
   }catch(e){$('lnk').textContent=tr('httpError');$('lnk').className='pill err';}
 }
+async function loadRhCfg(){
+  try{
+    const c=await fetch('/api/rh_cfg').then(r=>r.json());
+    $('cfgPauseMin').value=(c.pause_s/60).toFixed(1).replace(/\.0$/,'');
+    $('cfgHystRh').value=c.hyst_pct;
+    $('cfgResumeSec').value=c.resume_s;
+  }catch(e){}
+}
+async function saveRhCfg(){
+  const ps=Math.round(Number($('cfgPauseMin').value)*60);
+  const hy=Number($('cfgHystRh').value);
+  const rs=Math.round(Number($('cfgResumeSec').value));
+  const m=$('rhCfgMsg');
+  try{
+    const r=await fetch(`/api/rh_cfg?pause_s=${ps}&hyst_pct=${hy}&resume_s=${rs}`,{method:'POST'});
+    m.style.display='inline-flex';
+    m.className='pill '+(r.ok?'ok':'err');
+    m.textContent=r.ok?tr('savedOk'):'ERR';
+    setTimeout(()=>{m.style.display='none';},2500);
+  }catch(e){}
+}
+let lastHistData=null;
+function renderHist(i,h){
+  const svg=$('histSvg'+i), meta=$('histMeta'+i);
+  if(!svg||!h||!h.z||!h.z[i])return;
+  const s=h.z[i], ts=s.t||[], rhs=s.rh||[], ps=s.p||[], n=ts.length;
+  if(n<2){svg.innerHTML='<text x="180" y="58" text-anchor="middle" fill="#8b949e" font-size="11">--</text>';meta.textContent='';return;}
+  const u=temperatureUnitSymbol();
+  const td=ts.map(v=>temperatureFromC(v));
+  const tMin=Math.floor(Math.min(...td)-2), tMax=Math.ceil(Math.max(...td)+2);
+  const tSpan=Math.max(1,tMax-tMin);
+  const W=360, H=110, pad=6;
+  const X=k=>pad+(k/(n-1))*(W-2*pad);
+  const YT=v=>H-pad-((v-tMin)/tSpan)*(H-2*pad);
+  const YR=v=>H-pad-(Math.max(0,Math.min(100,v))/100)*(H-2*pad);
+  let holdRects='';
+  const stepW=(W-2*pad)/(n-1);
+  for(let k=0;k<n;k++){
+    if(ps[k]===4){holdRects+=`<rect x="${(X(k)-stepW/2).toFixed(1)}" y="0" width="${(stepW+0.5).toFixed(1)}" height="${H}" fill="rgba(63,185,80,0.14)"/>`;}
+  }
+  const tPts=td.map((v,k)=>`${X(k).toFixed(1)},${YT(v).toFixed(1)}`).join(' ');
+  const rPts=rhs.map((v,k)=>`${X(k).toFixed(1)},${YR(v).toFixed(1)}`).join(' ');
+  svg.innerHTML=`${holdRects}<polyline fill="none" stroke="#f0883e" stroke-width="2" points="${tPts}"/><polyline fill="none" stroke="#58a6ff" stroke-width="2" points="${rPts}"/>`;
+  meta.innerHTML=`<span style="color:#f0883e">● ${Math.min(...td).toFixed(1)}–${Math.max(...td).toFixed(1)} ${u}</span><span style="color:#58a6ff">● ${Math.min(...rhs)}–${Math.max(...rhs)}% RH</span>`;
+}
+async function loadHistory(){
+  try{
+    lastHistData=await fetch('/api/history').then(r=>r.json());
+    renderHist(0,lastHistData);
+    renderHist(1,lastHistData);
+  }catch(e){}
+}
 upd();
+loadRhCfg();
 setInterval(upd,2000);
+setInterval(loadHistory,30000);
 </script></body></html>
 )HTML";
 
@@ -2612,6 +2985,8 @@ void setup() {
     server.on("/api/unit", HTTP_ANY, handle_api_temperature_unit);
     server.on("/api/status", HTTP_GET, send_status_json);
     server.on("/api/presets", HTTP_GET, send_presets_json);
+    server.on("/api/history", HTTP_GET, send_history_json);
+    server.on("/api/rh_cfg", HTTP_ANY, handle_api_rh_cfg);
     server.on("/api/set", HTTP_ANY, handle_api_set);
     server.on("/api/cal", HTTP_ANY, handle_api_calibration);
     server.on("/api/preset", HTTP_ANY, handle_api_preset);
@@ -2645,6 +3020,7 @@ void loop() {
             g_preset_sync_idx = 0u;
             g_lcd_language_synced = false;
             g_lcd_unit_synced = false;
+            g_rhcfg_synced = false;
         } else if ((now - g_last_sync_ms) >= 50u) {
             if (!g_hitemp_synced) {
                 gd32_sync_hitemp();
@@ -2664,6 +3040,9 @@ void loop() {
                 g_last_sync_ms = now;
             } else if (!g_lcd_unit_synced) {
                 sync_lcd_temperature_unit();
+                g_last_sync_ms = now;
+            } else if (!g_rhcfg_synced) {
+                gd32_sync_rhcfg();
                 g_last_sync_ms = now;
             }
         }

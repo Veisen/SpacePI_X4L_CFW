@@ -2,7 +2,7 @@
 
 **Sprachen:** [English](lcd-guide-en.md) | [Čeština](lcd-guide-cs.md) | Deutsch | [Polski](lcd-guide-pl.md)
 
-Diese Anleitung beschreibt die Tasten und das Segment-LCD des **Space Pi X4L** (geprüft für Firmware `X4L-1.4.7`). Für die lokale Bedienung wird kein ESP32 benötigt; bei aktiver Verbindung synchronisiert er Sprache, Temperatureinheit, Profile und Kalibrierung.
+Diese Anleitung beschreibt die Tasten und das Segment-LCD des **Space Pi X4L** (geprüft für Firmware `X4L-1.4.14`). Für die lokale Bedienung wird kein ESP32 benötigt; bei aktiver Verbindung synchronisiert er Sprache, Temperatureinheit, Profile, Kalibrierung und RH-Pausen-Einstellungen.
 
 Vor dem Öffnen immer den Netzstecker ziehen.
 
@@ -31,9 +31,9 @@ Bei einer laufenden Kammer wirken Änderungen per `+` / `−` sofort. Nach **5 S
 - **`L` / `R`**: gewählte Kammer.
 - **Temperatur & `°C` / `°F`**: aktueller AHT20-Wert (beim Bearbeiten der Zielwert).
 - **RH (%)**: relative Luftfeuchte (blinkt beim Bearbeiten des Ziels und in der Feuchte-Endphase).
-- **Zeit (`HH:MM:SS`)**: beim Vorheizen (`PREH`) die eingestellte Gesamtdauer (Countdown startet nach 30 s stabiler Zieltemperatur), beim Trocknen die Restzeit, beim Feuchte-Ende das verbleibende Verlängerungslimit (max. 4 h).
-- **7-stufige Heiz-Animation**: läuft gleichmäßig bei aktiver Heizanforderung (`ptc_active`).
-- **6-stelliger Text**: Profilname, `PREH`, `RH-ON`/`RH-OFF`, `RHSOLL` oder `SENSOR` bei Sensorfehler (AHT20 nach 3 aufeinanderfolgenden Fehlern). Die Zeichen `K`, `M`, `W`, `X` erscheinen auf dem Segmentdisplay als `-`.
+- **Zeit (`HH:MM:SS`)**: beim Vorheizen (`HEIZ`) die eingestellte Gesamtdauer (Countdown startet nach 30 s stabiler Zieltemperatur), beim Trocknen und in der RH-Pause (`PAUSE`) die Restzeit (oder `00:00:00` im Dauerbetrieb), beim Feuchte-Ende das verbleibende Verlängerungslimit (max. 4 h).
+- **7-stufige Heiz-Animation**: läuft gleichmäßig bei aktiver Heizanforderung (`ptc_active`), pausiert während `PAUSE`.
+- **6-stelliger Text**: Profilname, `HEIZ` beim Vorheizen, `HAnd` im manuellen Modus, `PrInt` beim Druck, `PAUSE` bei erreichter Ziel-RH, `RH-ON`/`RH-OFF`, `RHSOLL` oder `SENSOR` bei Sensorfehler (AHT20 nach 3 aufeinanderfolgenden Fehlern). Die Zeichen `K`, `M`, `W`, `X` erscheinen auf dem Segmentdisplay als `-`.
 - Ein verriegelter **`HEATER_STUCK_ON`**-Fehler lässt sich nicht per Taste löschen — zuerst Hardware prüfen, dann neu starten.
 
 ## Sprache und °C / °F

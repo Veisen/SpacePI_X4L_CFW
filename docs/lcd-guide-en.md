@@ -2,7 +2,7 @@
 
 **Languages:** English | [Čeština](lcd-guide-cs.md) | [Deutsch](lcd-guide-de.md) | [Polski](lcd-guide-pl.md)
 
-This guide describes the front-panel buttons and segment LCD on the **Space Pi X4L**, verified against firmware `X4L-1.4.7`. The ESP32 is not required for local operation; when connected, it syncs language, temperature units, filament profiles, and calibration offsets.
+This guide describes the front-panel buttons and segment LCD on the **Space Pi X4L**, verified against firmware `X4L-1.4.14`. The ESP32 is not required for local operation; when connected, it syncs language, temperature units, filament profiles, calibration offsets, and RH hold settings.
 
 Always disconnect the dryer from mains before opening it.
 
@@ -32,11 +32,11 @@ On a running chamber, `+` / `−` changes apply immediately (via `BTN APPLY` whe
 - **Temperature and `°C` / `°F`** show the current AHT20 chamber reading (or the target preview while editing temperature or profile).
 - **RH (%)** shows relative humidity (blinks the target while editing RH finish target, and blinks during the RH-finish phase).
 - **Timer (`HH:MM:SS`)**:
-  - during **preheat** (`PREHE`), shows the configured drying duration (countdown begins once target is stable for 30 s),
-  - during **drying**, shows remaining time,
+  - during **preheat** (`HEAtUP`), shows the configured drying duration (countdown begins once target is stable for 30 s),
+  - during **drying** and **RH hold** (`HOLD`), shows remaining time (or `00:00:00` in continuous mode),
   - during **RH finish**, shows remaining extension timeout (up to 4 hours).
-- **7-segment heating bar animation** runs smoothly whenever heating is actively demanded (`ptc_active`) in both preheat and drying.
-- **6-character status label** shows the active profile, `PREHE` during preheat, `RH-ON`/`RH-OFF`, `RH SET`, or `SENSOR` on fault (AHT20 faults require 3 consecutive failed reads). Due to 7-segment limits, some letters (`K`, `M`, `W`, `X`) render as `-`.
+- **7-segment heating bar animation** runs smoothly whenever heating is actively demanded (`ptc_active`) in both preheat and drying (stopped during `HOLD`).
+- **6-character status label** shows the active profile, `HEAtUP` during preset preheat, `USEr` for manual start, `PrInt` for print-mode drying, `HOLD` while paused below the RH target, `RH-ON`/`RH-OFF`, `RH SET`, or `SENSOR` on fault (AHT20 faults require 3 consecutive failed reads). Due to 7-segment limits, some letters (`K`, `M`, `W`, `X`) render as `-`.
 - A latched **`HEATER_STUCK_ON`** safety fault cannot be cleared with the buttons — inspect the heater/switching hardware first, then power-cycle the unit.
 
 ## Language and °C / °F selection

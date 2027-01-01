@@ -50,11 +50,13 @@
 #define DRY_PREHEAT_TIMEOUT_S  (4u * 3600u)
 #define DRY_PREHEAT_STABLE_S   30u
 #define RH_FINISH_STABLE_S     300u
+#define RH_HOLD_HYSTERESIS_PCT 5.0f
+#define RH_HOLD_RESUME_STABLE_S 30u
 #define LCD_BOOT_DELAY_MS      110u     /* ~0x6E z původního FW */
 #define LCD_REFRESH_MS         350u     /* Neblokující refresh */
 
 /* Verze FW a sdílená konfigurace bootloaderu (GD32F303CB: 128KB Flash, 32KB SRAM) */
-#define FW_VERSION_STR      "X4L-1.4.10"
+#define FW_VERSION_STR      "X4L-1.4.14"
 #define APP_BASE_ADDR       0x08002000u   /* +8 KB pro bootloader */
 #define APP_MAX_SIZE        (120u * 1024u)
 #define FLASH_PAGE_SIZE     2048u         /* GD32F303CB má 2KB stránky */

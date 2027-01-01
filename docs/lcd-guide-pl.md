@@ -2,7 +2,7 @@
 
 **Języki:** [English](lcd-guide-en.md) | [Čeština](lcd-guide-cs.md) | [Deutsch](lcd-guide-de.md) | Polski
 
-Ten poradnik opisuje przyciski oraz wyświetlacz LCD suszarki **Space Pi X4L** zgodnie z firmware `X4L-1.4.7`. Do obsługi lokalnej nie jest wymagany ESP32; po podłączeniu synchronizuje on język, jednostkę temperatury, profile i kalibrację.
+Ten poradnik opisuje przyciski oraz wyświetlacz LCD suszarki **Space Pi X4L** zgodnie z firmware `X4L-1.4.14`. Do obsługi lokalnej nie jest wymagany ESP32; po podłączeniu synchronizuje on język, jednostkę temperatury, profile, kalibrację i ustawienia pauzy RH.
 
 Przed otwarciem suszarki zawsze odłącz ją od sieci 230 V.
 
@@ -31,9 +31,9 @@ W działającej komorze zmiany `+` / `−` działają od razu. Po **5 sekundach*
 - **`L` / `R`**: aktywna komora.
 - **Temperatura i `°C` / `°F`**: bieżący odczyt AHT20 (lub podgląd celu w trybie edycji).
 - **RH (%)**: wilgotność względna (miga podczas edycji celu oraz w fazie dosuszania RH).
-- **Czas (`HH:MM:SS`)**: podczas nagrzewania (`PODGR`) pokazuje ustawiony czas (odliczanie rusza po 30 s stabilnej temperatury), podczas suszenia pozostały czas, a w fazie RH pozostały limit wydłużenia (do 4 h).
-- **7-segmentowa animacja grzania**: działa płynnie zawsze przy aktywnym żądaniu grzania (`ptc_active`).
-- **Etykieta 6-znakowa**: nazwa profilu, `PODGR`, `RH-ON`/`RH-OFF`, `RH CEL` albo `SENSOR` przy błędzie czujnika (AHT20 po 3 kolejnych nieudanych odczytach). Litery `K`, `M`, `W`, `X` wyświetlają się jako `-`.
+- **Czas (`HH:MM:SS`)**: podczas nagrzewania (`GrZEJ`) pokazuje ustawiony czas (odliczanie rusza po 30 s stabilnej temperatury), podczas suszenia i pauzy RH (`PAUZA`) pozostały czas (lub `00:00:00` w trybie ciągłym), a w fazie RH pozostały limit wydłużenia (do 4 h).
+- **7-segmentowa animacja grzania**: działa płynnie zawsze przy aktywnym żądaniu grzania (`ptc_active`), zatrzymuje się w trybie `PAUZA`.
+- **Etykieta 6-znakowa**: nazwa profilu, `GrZEJ`, `rECZny` dla startu ręcznego, `PrInt` podczas druku, `PAUZA` przy osiągniętej wilgotności RH, `RH-ON`/`RH-OFF`, `RH CEL` albo `SENSOR` przy błędzie czujnika (AHT20 po 3 kolejnych nieudanych odczytach). Litery `K`, `M`, `W`, `X` wyświetlają się jako `-`.
 - Zatrzask **`HEATER_STUCK_ON`** nie znika po naciśnięciu przycisku — sprawdź sprzęt i uruchom urządzenie ponownie.
 
 ## Wybór języka i °C / °F

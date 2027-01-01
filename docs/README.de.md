@@ -16,7 +16,8 @@ Lokale Custom-Firmware für den **Creality Space Pi X4L**: **GD32F303CB**-Steuer
 - Unabhängige linke (`L`) und rechte (`R`) Kammer mit eigenem Zielwert, Timer, Profilen und lokaler Steuerung.
 - Standardlimit 70 °C; optionaler High-Temp-Modus bis 90 °C (Notabschaltung 105 °C).
 - Bis zu 12 Filamentprofile direkt über den **+ Typ hinzufügen / Bearbeiten / Löschen**-Dialog in der Web-UI.
-- Überarbeitete dunkle Web-UI mit Status-Badges, Schnellstart-Profilen, einklappbaren **Auto-Dry & Kalibrierung**-Einstellungen und einheitlichen `/setup`- und `/update`-Seiten.
+- Überarbeitete dunkle Web-UI mit Status-Badges (`MANUELL` / `DRUCK` / `PAUSE (RH OK)`), Schnellstart-Profilen, **12-h-SVG-Verlaufsdiagramm**, einklappbaren **RH-Pausen-** und **Auto-Dry & Kalibrierung**-Einstellungen sowie einheitlichen `/setup`- und `/update`-Seiten.
+- Schutz vor Übertrocknung (`DRY_CYCLE_HOLD`): pausiert die Heizung nach 5 min bei RH ≤ Ziel (konfigurierbar) und setzt fort, wenn RH um die Hysterese (+5 % für 30 s) steigt; optionaler **Dauerbetrieb** (`continuous=1` / `keep_dry`).
 - 8 Sprachen (CZ, EN, DE, PL, SK, RU, FR, ES) und geräteweite Umschaltung **°C / °F** (inkl. LCD-Sync).
 - **Sicherheitsfunktionen:** Watchdog, 85 °C / 105 °C Kammerabschaltung, 140 °C NTC-Schutz, AHT20-Debounce (3 Fehler in Folge), `HEATER_NO_RISE` (wird nicht mehr durch ESP32-TTL-Refresh zurückgesetzt), `HEATER_STUCK_ON`-Latch, Lüftervorlauf (3 s) und Nachlauf.
 
@@ -73,9 +74,12 @@ Nach Installation des GD32-Bootloaders genügt der Upload von `spacepi_x4l_esp32
 ```text
 GET  /api/status
 GET  /api/presets
-POST /api/set?zone=L&target=60&minutes=240&fan=1&rh_finish=0&rh_target=20
+POST /api/set?zone=L&target=60&minutes=240&fan=1&rh_finish=1&rh_target=20&source=manual&continuous=0
 POST /api/stop?zone=L
-POST /api/preset?slot=4&label=NYLON&target=65&minutes=360&rh_finish=1&rh_target=20
+POST /api/preset?slot=4&label=NYLON&target=65&minutes=360&rh_finish=1&rh_target=20&keep_dry=1
+GET  /api/history
+GET  /api/rh_cfg
+POST /api/rh_cfg?pause_s=300&hyst_pct=5&resume_s=30
 POST /api/preset_delete?slot=4
 ```
 

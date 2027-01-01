@@ -43,14 +43,23 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
     }
 
     if (strncmp(line, "RUNZ ", 5) == 0) {
-        unsigned int ch = 0u, fan = 1u, rh_finish = 0u;
+        unsigned int ch = 0u, fan = 1u, rh_finish = 0u, source = 0u, continuous = 0u;
         unsigned long duration_s = 0u;
         float target = 0.0f, rh_target = RH_FINISH_DEFAULT_PCT;
-        if (sscanf(line + 5, "%u %f %lu %u %u %f",
-                   &ch, &target, &duration_s, &fan, &rh_finish, &rh_target) == 6 &&
+        int parsed = sscanf(line + 5, "%u %f %lu %u %u %f %u %u",
+                            &ch, &target, &duration_s, &fan, &rh_finish, &rh_target,
+                            &source, &continuous);
+        if ((parsed == 6 || parsed == 7 || parsed == 8) &&
             ch < 2u &&
+            source <= (unsigned int)DRY_SOURCE_PRINT &&
             safety_start_cycle(st, (uint8_t)ch, target, (uint32_t)duration_s,
                                fan != 0u, rh_finish != 0u, rh_target)) {
+            if (parsed >= 7) {
+                safety_set_cycle_source(st, (uint8_t)ch, (dry_cycle_source_t)source);
+            }
+            if (parsed == 8) {
+                safety_set_cycle_continuous(st, (uint8_t)ch, continuous != 0u);
+            }
             uart0_send_line("OK RUNZ\n");
         } else {
             uart0_send_line("ERR RUNZ\n");
@@ -70,18 +79,33 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
     }
 
     if (strncmp(line, "PSET ", 5) == 0) {
-        unsigned int index = 0u, rh_finish = 0u;
+        unsigned int index = 0u, rh_finish = 0u, keep_dry = 0u;
         unsigned long duration_s = 0u;
         char label[PRESET_LABEL_MAX + 1u] = { 0 };
         float target = 0.0f, rh_target = RH_FINISH_DEFAULT_PCT;
-        if (sscanf(line + 5, "%u %6s %f %lu %u %f",
-                   &index, label, &target, &duration_s, &rh_finish, &rh_target) == 6 &&
+        int parsed = sscanf(line + 5, "%u %6s %f %lu %u %f %u",
+                            &index, label, &target, &duration_s, &rh_finish,
+                            &rh_target, &keep_dry);
+        if ((parsed == 6 || parsed == 7) &&
             index < PRESET_MAX_COUNT &&
             dryer_preset_set(presets, (uint8_t)index, label, target,
-                             (uint32_t)duration_s, rh_finish != 0u, rh_target)) {
+                             (uint32_t)duration_s, rh_finish != 0u, rh_target,
+                             keep_dry != 0u)) {
             uart0_send_line("OK PSET\n");
         } else {
             uart0_send_line("ERR PSET\n");
+        }
+        return;
+    }
+
+    if (strncmp(line, "RHCFG ", 6) == 0) {
+        unsigned long pause_s = 0u, resume_s = 0u;
+        float hyst_pct = 0.0f;
+        if (sscanf(line + 6, "%lu %f %lu", &pause_s, &hyst_pct, &resume_s) == 3 &&
+            safety_set_rh_hold_cfg((uint32_t)pause_s, hyst_pct, (uint32_t)resume_s)) {
+            uart0_send_line("OK RHCFG\n");
+        } else {
+            uart0_send_line("ERR RHCFG\n");
         }
         return;
     }
@@ -93,7 +117,7 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
         const dry_cycle_state_t *cr = &st->cycle[1];
         snprintf(out, sizeof(out),
                  "STAT L=%.1f,%.1f,%.1f,%lu,%u,%u,%u,%d R=%.1f,%.1f,%.1f,%lu,%u,%u,%u,%d LINK=%u "
-                 "C0=%u,%lu,%lu,%u,%.1f,%u,%lu,%lu C1=%u,%lu,%lu,%u,%.1f,%u,%lu,%lu STB=%u\n",
+                 "C0=%u,%lu,%lu,%u,%.1f,%u,%lu,%lu C1=%u,%lu,%lu,%u,%.1f,%u,%lu,%lu STB=%u SRC=%u,%u CNT=%u,%u\n",
                  l->temp_c, l->rh_pct, l->target_c, (unsigned long)l->ttl_remaining_s,
                  l->ptc_active ? 1u : 0u, l->fan_on ? 1u : 0u, (unsigned int)l->fault, (int)l->ntc_decic,
                  r->temp_c, r->rh_pct, r->target_c, (unsigned long)r->ttl_remaining_s,
@@ -107,7 +131,9 @@ void proto_uart_feed_line(const char *line, dryer_state_t *st, uint32_t now_ms,
                  (unsigned long)cr->remaining_s, cr->rh_finish_enabled ? 1u : 0u,
                  cr->rh_target_pct, r->rh_valid ? 1u : 0u,
                  (unsigned long)cr->rh_stable_s, (unsigned long)cr->rh_extension_remaining_s,
-                 st->standby ? 1u : 0u);
+                 st->standby ? 1u : 0u,
+                 (unsigned int)cl->source, (unsigned int)cr->source,
+                 cl->continuous ? 1u : 0u, cr->continuous ? 1u : 0u);
         uart0_send_line(out);
         return;
     }

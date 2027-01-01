@@ -62,6 +62,8 @@ class FilamentDryer:
         fan: int = 1,
         rh_finish: int = 0,
         rh_target: float = 20.0,
+        source: str = "",
+        continuous: int = 0,
     ) -> None:
         zone_query = self._zone_query(zone)
         z_param = "&" + zone_query if zone_query else ""
@@ -72,8 +74,16 @@ class FilamentDryer:
         rh_en = 1 if int(rh_finish) != 0 else 0
         rh_val = self._finite_float("rh_target", rh_target)
         rh_t = max(5.0, min(60.0, rh_val))
+        cont = 1 if int(continuous) != 0 else 0
+        src = str(source).strip().lower() if source is not None else ""
+        if src not in ("", "preset", "manual", "print"):
+            raise ValueError(f"Unsupported dryer source: {source!r}")
 
-        extra = f"&rh_finish=1&rh_target={rh_t:.1f}" if rh_en else ""
+        extra = f"&rh_finish=1&rh_target={rh_t:.1f}" if rh_en else "&rh_finish=0"
+        if cont:
+            extra += "&continuous=1"
+        if src:
+            extra += f"&source={src}"
         await self._post(
             f"/api/set?target={t:.1f}&minutes={m}&fan={f}{extra}{z_param}"
         )

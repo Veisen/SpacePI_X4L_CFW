@@ -186,10 +186,13 @@ int main(void) {
                         send_btn_apply(active_zone, loc_set[active_zone], loc_dur[active_zone],
                                        loc_rh_finish[active_zone], loc_rh_target[active_zone]);
                     } else {
-                        (void)safety_start_cycle(&state, active_zone, loc_set[active_zone],
-                                                 loc_dur[active_zone], true,
-                                                 loc_rh_finish[active_zone],
-                                                 loc_rh_target[active_zone]);
+                        if (safety_start_cycle(&state, active_zone, loc_set[active_zone],
+                                               loc_dur[active_zone], true,
+                                               loc_rh_finish[active_zone],
+                                               loc_rh_target[active_zone])) {
+                            safety_set_cycle_continuous(&state, active_zone,
+                                                        presets[loc_idx[active_zone]].keep_dry);
+                        }
                     }
                 }
             }
@@ -207,10 +210,13 @@ int main(void) {
                         send_btn_apply(active_zone, loc_set[active_zone], loc_dur[active_zone],
                                        loc_rh_finish[active_zone], loc_rh_target[active_zone]);
                     } else {
-                        (void)safety_start_cycle(&state, active_zone, loc_set[active_zone],
-                                                 loc_dur[active_zone], true,
-                                                 loc_rh_finish[active_zone],
-                                                 loc_rh_target[active_zone]);
+                        if (safety_start_cycle(&state, active_zone, loc_set[active_zone],
+                                               loc_dur[active_zone], true,
+                                               loc_rh_finish[active_zone],
+                                               loc_rh_target[active_zone])) {
+                            safety_set_cycle_continuous(&state, active_zone,
+                                                        presets[loc_idx[active_zone]].keep_dry);
+                        }
                     }
                 }
             }

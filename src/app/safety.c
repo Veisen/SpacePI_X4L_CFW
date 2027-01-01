@@ -79,9 +79,13 @@ static safety_guard_t s_guard[2];
 static bool  s_hi_temp       = false;
 static float s_soft_max_c    = SOFT_TEMP_MAX_C;
 static float s_hard_cutoff_c = HARD_CUTOFF_C;
+static uint32_t s_rh_pause_stable_s  = RH_FINISH_STABLE_S;
+static float    s_rh_hold_hyst_pct   = RH_HOLD_HYSTERESIS_PCT;
+static uint32_t s_rh_resume_stable_s = RH_HOLD_RESUME_STABLE_S;
 
 static bool zone_is_active(const dryer_state_t *st, uint8_t ch) {
     const zone_state_t *z = &st->z[ch];
+    if (st->cycle[ch].phase == DRY_CYCLE_HOLD) return false;
     return z->target_c > 1.0f &&
            (z->ttl_remaining_s > 0u || st->cycle[ch].phase != DRY_CYCLE_IDLE);
 }
@@ -203,9 +207,12 @@ static void dry_cycle_reset(dry_cycle_state_t *cycle) {
     cycle->preheat_timeout_s = 0u;
     cycle->target_stable_s = 0u;
     cycle->rh_stable_s = 0u;
+    cycle->rh_resume_s = 0u;
     cycle->rh_extension_remaining_s = 0u;
     cycle->rh_target_pct = RH_FINISH_DEFAULT_PCT;
     cycle->rh_finish_enabled = false;
+    cycle->continuous = false;
+    cycle->source = DRY_SOURCE_PRESET;
 }
 
 void safety_set_high_temp(bool en) {
@@ -626,6 +633,29 @@ bool safety_start_cycle(dryer_state_t *st, uint8_t ch, float target_c,
     return true;
 }
 
+void safety_set_cycle_source(dryer_state_t *st, uint8_t ch, dry_cycle_source_t source) {
+    if (ch >= 2u || source > DRY_SOURCE_PRINT) return;
+    st->cycle[ch].source = source;
+}
+
+void safety_set_cycle_continuous(dryer_state_t *st, uint8_t ch, bool continuous) {
+    if (ch >= 2u) return;
+    st->cycle[ch].continuous = continuous;
+}
+
+bool safety_set_rh_hold_cfg(uint32_t pause_stable_s, float hysteresis_pct,
+                            uint32_t resume_stable_s) {
+    if (pause_stable_s < 30u || pause_stable_s > 3600u ||
+        !isfinite(hysteresis_pct) || hysteresis_pct < 1.0f || hysteresis_pct > 20.0f ||
+        resume_stable_s < 10u || resume_stable_s > 600u) {
+        return false;
+    }
+    s_rh_pause_stable_s = pause_stable_s;
+    s_rh_hold_hyst_pct = hysteresis_pct;
+    s_rh_resume_stable_s = resume_stable_s;
+    return true;
+}
+
 void safety_set_standby(dryer_state_t *st, bool en) {
     if (en) {
         safety_stop_all(st, FAULT_NONE);
@@ -696,8 +726,33 @@ void safety_tick_1s(dryer_state_t *st) {
                 continue;
             }
         } else if (cycle->phase == DRY_CYCLE_TIMED) {
-            if (cycle->remaining_s > 0u) cycle->remaining_s--;
-            if (cycle->remaining_s == 0u) {
+            if (!cycle->continuous && cycle->remaining_s > 0u) cycle->remaining_s--;
+            if (cycle->rh_finish_enabled) {
+                if (z->rh_valid && z->rh_pct <= cycle->rh_target_pct) {
+                    if (cycle->rh_stable_s < s_rh_pause_stable_s) cycle->rh_stable_s++;
+                } else {
+                    cycle->rh_stable_s = 0u;
+                }
+                if (cycle->rh_stable_s >= s_rh_pause_stable_s) {
+                    if (!cycle->continuous && cycle->remaining_s == 0u) {
+                        safety_stop_zone(st, ch, FAULT_NONE);
+                        continue;
+                    }
+                    cycle->phase = DRY_CYCLE_HOLD;
+                    cycle->rh_stable_s = 0u;
+                    cycle->rh_resume_s = 0u;
+                    z->ptc_on = false;
+                    z->ptc_active = false;
+                    pid_reset(&s_pid[ch]);
+                    s_guard[ch].heater_check_active = false;
+                    s_guard[ch].heater_off_check_active = false;
+                    s_guard[ch].heater_off_min_valid = false;
+                    fan_start_afterrun(ch, st->now_ms);
+                    zone_apply_outputs(st);
+                    continue;
+                }
+            }
+            if (!cycle->continuous && cycle->remaining_s == 0u) {
                 if (cycle->rh_finish_enabled) {
                     cycle->phase = DRY_CYCLE_RH_FINISH;
                     cycle->rh_extension_remaining_s = RH_FINISH_MAX_EXTRA_S;
@@ -707,14 +762,37 @@ void safety_tick_1s(dryer_state_t *st) {
                     continue;
                 }
             }
+        } else if (cycle->phase == DRY_CYCLE_HOLD) {
+            if (!cycle->continuous && cycle->remaining_s > 0u) {
+                cycle->remaining_s--;
+                if (cycle->remaining_s == 0u) {
+                    safety_stop_zone(st, ch, FAULT_NONE);
+                    continue;
+                }
+            }
+            float resume_rh = cycle->rh_target_pct + s_rh_hold_hyst_pct;
+            if (z->rh_valid && z->rh_pct >= resume_rh) {
+                if (cycle->rh_resume_s < s_rh_resume_stable_s) cycle->rh_resume_s++;
+                if (cycle->rh_resume_s >= s_rh_resume_stable_s) {
+                    cycle->phase = DRY_CYCLE_PREHEAT;
+                    cycle->preheat_timeout_s = DRY_PREHEAT_TIMEOUT_S;
+                    cycle->target_stable_s = 0u;
+                    cycle->rh_stable_s = 0u;
+                    cycle->rh_resume_s = 0u;
+                    s_guard[ch].heater_check_active = false;
+                    s_guard[ch].heater_off_check_active = false;
+                }
+            } else {
+                cycle->rh_resume_s = 0u;
+            }
         } else if (cycle->phase == DRY_CYCLE_RH_FINISH) {
             if (z->rh_valid && z->rh_pct <= cycle->rh_target_pct) {
-                if (cycle->rh_stable_s < RH_FINISH_STABLE_S) cycle->rh_stable_s++;
+                if (cycle->rh_stable_s < s_rh_pause_stable_s) cycle->rh_stable_s++;
             } else {
                 cycle->rh_stable_s = 0u;
             }
 
-            if (cycle->rh_stable_s >= RH_FINISH_STABLE_S) {
+            if (cycle->rh_stable_s >= s_rh_pause_stable_s) {
                 safety_stop_zone(st, ch, FAULT_NONE);
                 continue;
             }
@@ -738,6 +816,7 @@ void safety_tick_1s(dryer_state_t *st) {
             if (!z->sensor_ok || !z->aht_valid || z->ntc_overtemp ||
                 z->raw_temp_c >= s_hard_cutoff_c ||
                 z->target_c <= 1.0f ||
+                cycle->phase == DRY_CYCLE_HOLD ||
                 (z->ttl_remaining_s == 0u && cycle->phase == DRY_CYCLE_IDLE)) {
                 pid_reset(&s_pid[ch]);
                 continue;

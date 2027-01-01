@@ -4,10 +4,10 @@
 #include <string.h>
 
 static const dryer_preset_t DEFAULT_PRESETS[PRESET_DEFAULT_COUNT] = {
-    { "PLA",  50.0f, 14400u, false, RH_FINISH_DEFAULT_PCT },
-    { "TPU",  60.0f, 21600u, false, RH_FINISH_DEFAULT_PCT },
-    { "PETG", 65.0f, 21600u, false, RH_FINISH_DEFAULT_PCT },
-    { "PC",   70.0f, 28800u, false, RH_FINISH_DEFAULT_PCT }
+    { "PLA",  50.0f, 14400u, false, RH_FINISH_DEFAULT_PCT, false },
+    { "TPU",  60.0f, 21600u, false, RH_FINISH_DEFAULT_PCT, false },
+    { "PETG", 65.0f, 21600u, false, RH_FINISH_DEFAULT_PCT, false },
+    { "PC",   70.0f, 28800u, false, RH_FINISH_DEFAULT_PCT, false }
 };
 
 static bool preset_label_valid(const char *label) {
@@ -39,7 +39,8 @@ void dryer_presets_init(dryer_preset_t presets[PRESET_MAX_COUNT],
 
 bool dryer_preset_set(dryer_preset_t presets[PRESET_MAX_COUNT], uint8_t index,
                       const char *label, float target_c, uint32_t duration_s,
-                      bool rh_finish_enabled, float rh_target_pct) {
+                      bool rh_finish_enabled, float rh_target_pct,
+                      bool keep_dry) {
     if (index >= PRESET_MAX_COUNT || !preset_label_valid(label) ||
         !isfinite(target_c) || target_c < 35.0f || target_c > 90.0f ||
         duration_s < 1800u || duration_s > 86400u ||
@@ -56,6 +57,7 @@ bool dryer_preset_set(dryer_preset_t presets[PRESET_MAX_COUNT], uint8_t index,
     preset->duration_s = duration_s;
     preset->rh_finish_enabled = rh_finish_enabled;
     preset->rh_target_pct = rh_target_pct;
+    preset->keep_dry = keep_dry;
     return true;
 }
 

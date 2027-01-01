@@ -59,8 +59,9 @@ class HttpDryerHeater:
         self.poll_interval = config.getfloat("poll_interval", 2.0, minval=1.0)
         self.min_temp = config.getfloat("min_temp", 0.0)
         self.max_temp = config.getfloat("max_temp", 70.0)
-        self.rh_finish = bool(config.getint("rh_finish", 0, minval=0, maxval=1)) if hasattr(config, "getint") else False
+        self.rh_finish = bool(config.getint("rh_finish", 1, minval=0, maxval=1)) if hasattr(config, "getint") else True
         self.rh_target = config.getfloat("rh_target", 20.0)
+        self.continuous = bool(config.getint("continuous", 0, minval=0, maxval=1)) if hasattr(config, "getint") else False
         if not math.isfinite(self.min_temp) or not math.isfinite(self.max_temp):
             raise config.error("min_temp and max_temp must be finite")
         if self.min_temp > self.max_temp:
@@ -193,6 +194,8 @@ class HttpDryerHeater:
             self.ntc_c = float(ntc_raw) if isinstance(ntc_raw, (int, float)) else None
             self.fan = bool(z.get("fan", False))
             self.phase = str(z.get("phase", "IDLE"))
+            self.source = str(z.get("source", "PRESET"))
+            self.continuous = bool(z.get("continuous", False))
             self.fault = int(z.get("fault", 0))
             self.fault_str = str(z.get("fault_str", "NONE"))
             self.gd32_online = gd32_online
@@ -243,10 +246,14 @@ class HttpDryerHeater:
                 logging.warning("http_dryer %s POST %s failed: %s", self.short_name, path, exc)
 
     def _build_set_path(self, target, mins):
-        path = f"/api/set?zone={self.zone}&target={target:.1f}&minutes={mins}&fan=1"
-        if getattr(self, "rh_finish", False):
+        path = f"/api/set?zone={self.zone}&target={target:.1f}&minutes={mins}&fan=1&source=manual"
+        if getattr(self, "rh_finish", True):
             rh_t = float(getattr(self, "rh_target", 20.0))
             path += f"&rh_finish=1&rh_target={rh_t:.1f}"
+        else:
+            path += "&rh_finish=0"
+        if getattr(self, "continuous", False):
+            path += "&continuous=1"
         return path
 
     def _post_async(self, path):
@@ -348,6 +355,8 @@ class HttpDryerHeater:
                 "fan": bool(getattr(self, "fan", False)),
                 "ntc_c": getattr(self, "ntc_c", None),
                 "phase": getattr(self, "phase", "IDLE"),
+                "source": getattr(self, "source", "PRESET"),
+                "continuous": bool(getattr(self, "continuous", False)),
                 "fault": int(getattr(self, "fault", 0)),
                 "fault_str": getattr(self, "fault_str", "NONE"),
                 "online": http_fresh and gd32_online,
